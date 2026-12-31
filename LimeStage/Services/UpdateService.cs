@@ -42,6 +42,10 @@ public static class UpdateService
 
     private static readonly HttpClient Http = CreateHttpClient();
 
+    /// <summary>下载专用客户端：无总超时（14MB 安装包会被 15 秒总超时掐断），
+    /// 连接超时在 TryDownloadAsync 里单独控制，取消靠 CancellationToken。</summary>
+    private static readonly HttpClient DownloadHttp = CreateDownloadHttpClient();
+
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
@@ -49,6 +53,22 @@ public static class UpdateService
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
+
+    private static HttpClient CreateDownloadHttpClient()
+    {
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LimeStage-Updater/1.0");
+        return client;
+    }
+
+    /// <summary>国内访问 GitHub 下载直链经常被重置，按顺序尝试这些镜像前缀。</summary>
+    private static readonly (string Name, string Prefix)[] DownloadMirrors =
+    {
+        ("镜像源 1", "https://gh-proxy.com/"),
+        ("镜像源 2", "https://ghfast.top/"),
+        ("镜像源 3", "https://github.moeyy.xyz/"),
+        ("镜像源 4", "https://gh.llkk.cc/"),
+    };
 
     public static Version GetCurrentVersion()
     {
@@ -184,10 +204,57 @@ public static class UpdateService
         return new Version(major, minor, build, revision);
     }
 
-    /// <summary>下载更新安装包到本地文件，progress 回调 0~1 的进度。</summary>
-    public static async Task DownloadAsync(string url, string destPath, IProgress<double>? progress, CancellationToken ct)
+    /// <summary>
+    /// 下载更新安装包到本地文件。
+    /// 直连失败自动切镜像源，逐源校验大小；progress 回调 0~1 的进度，status 回调当前源。
+    /// </summary>
+    public static async Task DownloadAsync(
+        string url, string destPath, long expectedSize,
+        IProgress<double>? progress, IProgress<string>? status, CancellationToken ct)
     {
-        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        var candidates = BuildDownloadCandidates(url);
+        Exception? lastError = null;
+        foreach (var (name, candidate) in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                status?.Report($"正在下载…（{name}）");
+                if (await TryDownloadAsync(candidate, destPath, expectedSize, progress, ct))
+                    return;
+                lastError = new InvalidDataException($"{name} 下载内容不完整");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // 用户主动取消，不换源
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+            }
+            progress?.Report(0); // 换源前清零进度
+        }
+        throw new AggregateException("所有下载源均失败", lastError ?? new Exception("未知错误"));
+    }
+
+    private static List<(string Name, string Url)> BuildDownloadCandidates(string url)
+    {
+        var list = new List<(string Name, string Url)> { ("GitHub 直连", url) };
+        if (url.Contains("github.com/", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var (name, prefix) in DownloadMirrors)
+                list.Add((name, prefix + url));
+        }
+        return list;
+    }
+
+    private static async Task<bool> TryDownloadAsync(
+        string url, string destPath, long expectedSize, IProgress<double>? progress, CancellationToken ct)
+    {
+        // 建立连接/拿到响应头 30 秒超时；正文下载不限时（由 ct 控制取消）
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(30));
+        using var resp = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, connectCts.Token);
         resp.EnsureSuccessStatusCode();
         var total = resp.Content.Headers.ContentLength ?? -1;
 
@@ -203,6 +270,11 @@ public static class UpdateService
             received += n;
             if (total > 0) progress?.Report((double)received / total);
         }
+        await fs.FlushAsync(ct);
+
+        // 与 API 报的资产大小一致才算成功——镜像返回错误页/截断内容时跳过该源
+        if (expectedSize > 0) return received == expectedSize;
+        return total <= 0 ? received > 0 : received == total;
     }
 
     /// <summary>

@@ -5630,8 +5630,13 @@ public sealed partial class MainPage : Page
                 UpdateProgressBar.Value = pct;
                 AboutUpdateStatusText.Text = $"正在下载更新安装包… {pct:0}%";
             }));
+            var status = new Progress<string>(s => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_updateInstalling) return;
+                InstallUpdateBtn.Content = s;
+            }));
 
-            await UpdateService.DownloadAsync(upd.DownloadUrl, filePath, progress, cts.Token);
+            await UpdateService.DownloadAsync(upd.DownloadUrl, filePath, upd.AssetSize, progress, status, cts.Token);
 
             var info = new System.IO.FileInfo(filePath);
             if (!info.Exists || info.Length < 1024)
@@ -5655,6 +5660,14 @@ public sealed partial class MainPage : Page
         catch (OperationCanceledException)
         {
             AboutUpdateStatusText.Text = "已取消更新";
+        }
+        catch (AggregateException aex)
+        {
+            // 所有下载源（直连+镜像）都失败：此时本地只有残缺文件，绝不能拿去安装
+            LogDiag("DownloadUpdate", aex);
+            var inner = aex.InnerExceptions.Count > 0 ? aex.InnerExceptions[^1].Message : aex.Message;
+            AboutUpdateStatusText.Text = "下载失败，直连与镜像源均不可用：" + inner;
+            InstallUpdateBtn.Content = "重新下载并安装";
         }
         catch (Exception ex)
         {
