@@ -94,29 +94,73 @@ internal sealed class TrayMenu : ContextMenuStrip
         return dark ? pair.Dark : pair.Light;
     }
 
-    /// <summary>把 Segoe Fluent Icons 字形画成 16×16 透明位图，颜色随深浅色。</summary>
+    /// <summary>
+    /// 把 Segoe Fluent Icons 字形画成 16×16 透明位图，颜色随深浅色。
+    /// 不同字形的视觉重心不一样（GDI 字符串居中不等于视觉居中），
+    /// 所以先在大画布上画出字形、扫描实际像素包围盒，再按视觉中心重摆到 16×16，
+    /// 同时用高质量缩放让边缘更平滑。
+    /// </summary>
     private static Image CreateGlyphImage(string glyph, bool dark)
     {
-        var bmp = new Bitmap(16, 16, PixelFormat.Format32bppArgb);
+        const int FinalSize = 16;
+        const int Canvas = 48; // 3 倍超采样，缩小后更平滑
         try
         {
-            using var g = Graphics.FromImage(bmp);
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            using var font = new Font("Segoe Fluent Icons", 10f, FontStyle.Regular, GraphicsUnit.Pixel);
-            using var brush = new SolidBrush(dark ? TrayMenuColors.IconDark : TrayMenuColors.IconLight);
-            var rect = new RectangleF(0, 0, 16, 16);
-            var sf = new StringFormat
+            using var big = new Bitmap(Canvas, Canvas, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(big))
             {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-            };
-            g.DrawString(glyph, font, brush, rect, sf);
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using var font = new Font("Segoe Fluent Icons", 30f, FontStyle.Regular, GraphicsUnit.Pixel);
+                using var brush = new SolidBrush(dark ? TrayMenuColors.IconDark : TrayMenuColors.IconLight);
+                var sf = new StringFormat
+                {
+                    Alignment = StringAlignment.Center,
+                    LineAlignment = StringAlignment.Center,
+                };
+                g.DrawString(glyph, font, brush, new RectangleF(0, 0, Canvas, Canvas), sf);
+            }
+
+            // 扫描字形实际像素包围盒（按 alpha 判定）
+            int minX = Canvas, minY = Canvas, maxX = -1, maxY = -1;
+            for (int y = 0; y < Canvas; y++)
+            {
+                for (int x = 0; x < Canvas; x++)
+                {
+                    if (big.GetPixel(x, y).A > 16)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+
+            var bmp = new Bitmap(FinalSize, FinalSize, PixelFormat.Format32bppArgb);
+            if (maxX < 0)
+            {
+                return bmp; // 空字形兜底：纯透明图
+            }
+
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                int gw = maxX - minX + 1, gh = maxY - minY + 1;
+                float scale = (float)FinalSize / Canvas;
+                int dw = Math.Max(1, (int)Math.Round(gw * scale));
+                int dh = Math.Max(1, (int)Math.Round(gh * scale));
+                int dx = (FinalSize - dw) / 2;
+                int dy = (FinalSize - dh) / 2;
+                g.DrawImage(big, new Rectangle(dx, dy, dw, dh), minX, minY, gw, gh, GraphicsUnit.Pixel);
+            }
             return bmp;
         }
         catch
         {
-            bmp.Dispose();
-            return new Bitmap(16, 16);
+            return new Bitmap(FinalSize, FinalSize);
         }
     }
 
