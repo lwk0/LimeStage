@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "LimeStage (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "LimeStage (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

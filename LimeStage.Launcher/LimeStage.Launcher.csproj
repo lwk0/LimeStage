@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LimeStage.Launcher</AssemblyName>
+    <RootNamespace>LimeStage.Launcher</RootNamespace>
+    <ApplicationIcon Condition="Exists('..\LimeStage\Assets\AppIcon.ico')">..\LimeStage\Assets\AppIcon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 固定输出目录，方便主程序打包时按路径引用（不受 Platform/RID 影响） -->
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- 忽略继承来的 Platform，输出始终为 bin\<Configuration>\net10.0-windows\ -->
+    <OutputPath>bin\$(Configuration)\$(TargetFramework)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 与主程序共享同一份配置模型，避免两处字段不一致 -->
+    <Compile Include="..\Shared\LauncherConfig.cs" Link="LauncherConfig.cs" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+</Project>

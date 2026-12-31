@@ -1,0 +1,18 @@
+# 只上传源码工程；截图、调试脚本、本地数据目录、旧目录与打包产物全部忽略
+/*
+!/.gitignore
+!/README.md
+!/LimeStage/
+!/LimeStage.Launcher/
+!/Shared/
+
+# 构建输出与临时文件
+LimeStage/bin/
+LimeStage/obj/
+LimeStage/publish/
+LimeStage/AppX*/
+LimeStage.Launcher/bin/
+LimeStage.Launcher/obj/
+*.bak_*
+*.user
+*.suo
