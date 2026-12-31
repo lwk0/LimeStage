@@ -25,7 +25,6 @@ internal sealed class TrayMenu : ContextMenuStrip
     /// <summary>由 TrayAppContext 提供"开机自启是否开启"的实时查询。</summary>
     public Func<bool>? IsAutoStartEnabled { get; set; }
 
-    private readonly Dictionary<string, (Image Dark, Image Light)> _glyphs = new();
     private readonly TrayMenuRenderer _darkRenderer;
     private readonly TrayMenuRenderer _lightRenderer;
 
@@ -63,7 +62,7 @@ internal sealed class TrayMenu : ContextMenuStrip
             ImageScaling = ToolStripItemImageScaling.None,
             Padding = new Padding(0, 5, 8, 5),
         };
-        item.Image = GetGlyph(glyph, dark: false);
+        item.Image = TrayMenuRenderer.GetGlyph(glyph, dark: false);
         Items.Add(item);
         return item;
     }
@@ -78,20 +77,102 @@ internal sealed class TrayMenu : ContextMenuStrip
         {
             if (it is not ToolStripMenuItem mi || mi.Tag is not string glyph) continue;
             mi.ForeColor = dark ? TrayMenuColors.TextDark : TrayMenuColors.TextLight;
-            mi.Image = GetGlyph(glyph, dark);
+            mi.Image = TrayMenuRenderer.GetGlyph(glyph, dark);
         }
         AutoStartItem.Checked = IsAutoStartEnabled?.Invoke() ?? false;
         return true;
     }
 
-    private Image GetGlyph(string glyph, bool dark)
+    private void ApplyWindowChrome()
     {
-        if (!_glyphs.TryGetValue(glyph, out var pair))
+        try
         {
-            pair = (CreateGlyphImage(glyph, dark: true), CreateGlyphImage(glyph, dark: false));
-            _glyphs[glyph] = pair;
+            var hwnd = Handle;
+            // 整窗圆角：DWMWA_WINDOW_CORNER_PREFERENCE = 33，DWMWCP_ROUND = 2
+            var round = 2;
+            DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
+            // 深色阴影：DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            var dark = IsSystemDarkMode() ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
         }
-        return dark ? pair.Dark : pair.Light;
+        catch { }
+    }
+
+    public static bool IsSystemDarkMode()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v == 0;
+        }
+        catch { return false; }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+}
+
+/// <summary>托盘菜单配色（深浅两套）。</summary>
+internal static class TrayMenuColors
+{
+    // 深色
+    public static readonly Color BackDark = Color.FromArgb(255, 43, 43, 43);
+    public static readonly Color BorderDark = Color.FromArgb(255, 62, 62, 62);
+    public static readonly Color HoverDark = Color.FromArgb(255, 62, 62, 62);
+    public static readonly Color SeparatorDark = Color.FromArgb(255, 72, 72, 72);
+    public static readonly Color TextDark = Color.FromArgb(255, 245, 245, 245);
+    public static readonly Color IconDark = Color.FromArgb(255, 225, 225, 225);
+
+    // 浅色
+    public static readonly Color BackLight = Color.FromArgb(255, 249, 249, 249);
+    public static readonly Color BorderLight = Color.FromArgb(255, 224, 224, 224);
+    public static readonly Color HoverLight = Color.FromArgb(255, 233, 233, 233);
+    public static readonly Color SeparatorLight = Color.FromArgb(255, 224, 224, 224);
+    public static readonly Color TextLight = Color.FromArgb(255, 27, 27, 27);
+    public static readonly Color IconLight = Color.FromArgb(255, 60, 60, 60);
+}
+
+/// <summary>
+/// 自绘渲染器：Win11 风格——纯色背景、圆角悬停高亮、细分隔线、
+/// 勾选换成 Segoe 字形（系统勾在深色背景下几乎看不见）。
+/// </summary>
+internal sealed class TrayMenuRenderer : ToolStripProfessionalRenderer
+{
+    /// <summary>字形位图缓存（深浅各一张），TrayMenu 与勾选共用。</summary>
+    private static readonly Dictionary<string, (Image Dark, Image Light)> GlyphCache = new();
+
+    /// <summary>勾选标记字形。</summary>
+    public const string CheckGlyph = "\uE73E";
+
+    /// <summary>图标边长。</summary>
+    public const int GlyphSize = 16;
+
+    private readonly bool _dark;
+
+    public TrayMenuRenderer(bool dark)
+        : base(new TrayMenuColorTable(dark))
+    {
+        _dark = dark;
+    }
+
+    private Color Back => _dark ? TrayMenuColors.BackDark : TrayMenuColors.BackLight;
+    private Color Border => _dark ? TrayMenuColors.BorderDark : TrayMenuColors.BorderLight;
+    private Color Hover => _dark ? TrayMenuColors.HoverDark : TrayMenuColors.HoverLight;
+    private Color Separator => _dark ? TrayMenuColors.SeparatorDark : TrayMenuColors.SeparatorLight;
+    private Color Text => _dark ? TrayMenuColors.TextDark : TrayMenuColors.TextLight;
+
+    public static Image GetGlyph(string glyph, bool dark)
+    {
+        lock (GlyphCache)
+        {
+            if (!GlyphCache.TryGetValue(glyph, out var pair))
+            {
+                pair = (CreateGlyphImage(glyph, dark: true), CreateGlyphImage(glyph, dark: false));
+                GlyphCache[glyph] = pair;
+            }
+            return dark ? pair.Dark : pair.Light;
+        }
     }
 
     /// <summary>
@@ -102,7 +183,7 @@ internal sealed class TrayMenu : ContextMenuStrip
     /// </summary>
     private static Image CreateGlyphImage(string glyph, bool dark)
     {
-        const int FinalSize = 16;
+        const int FinalSize = GlyphSize;
         const int Canvas = 48; // 3 倍超采样，缩小后更平滑
         try
         {
@@ -164,76 +245,6 @@ internal sealed class TrayMenu : ContextMenuStrip
         }
     }
 
-    private void ApplyWindowChrome()
-    {
-        try
-        {
-            var hwnd = Handle;
-            // 整窗圆角：DWMWA_WINDOW_CORNER_PREFERENCE = 33，DWMWCP_ROUND = 2
-            var round = 2;
-            DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
-            // 深色阴影：DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-            var dark = IsSystemDarkMode() ? 1 : 0;
-            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
-        }
-        catch { }
-    }
-
-    public static bool IsSystemDarkMode()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return key?.GetValue("AppsUseLightTheme") is int v && v == 0;
-        }
-        catch { return false; }
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-}
-
-/// <summary>托盘菜单配色（深浅两套）。</summary>
-internal static class TrayMenuColors
-{
-    // 深色
-    public static readonly Color BackDark = Color.FromArgb(255, 43, 43, 43);
-    public static readonly Color BorderDark = Color.FromArgb(255, 62, 62, 62);
-    public static readonly Color HoverDark = Color.FromArgb(255, 62, 62, 62);
-    public static readonly Color SeparatorDark = Color.FromArgb(255, 72, 72, 72);
-    public static readonly Color TextDark = Color.FromArgb(255, 245, 245, 245);
-    public static readonly Color IconDark = Color.FromArgb(255, 225, 225, 225);
-
-    // 浅色
-    public static readonly Color BackLight = Color.FromArgb(255, 249, 249, 249);
-    public static readonly Color BorderLight = Color.FromArgb(255, 224, 224, 224);
-    public static readonly Color HoverLight = Color.FromArgb(255, 233, 233, 233);
-    public static readonly Color SeparatorLight = Color.FromArgb(255, 224, 224, 224);
-    public static readonly Color TextLight = Color.FromArgb(255, 27, 27, 27);
-    public static readonly Color IconLight = Color.FromArgb(255, 60, 60, 60);
-}
-
-/// <summary>
-/// 自绘渲染器：Win11 风格——纯色背景、圆角悬停高亮、细分隔线、
-/// 勾选换成 Segoe 字形（系统勾在深色背景下几乎看不见）。
-/// </summary>
-internal sealed class TrayMenuRenderer : ToolStripProfessionalRenderer
-{
-    private readonly bool _dark;
-
-    public TrayMenuRenderer(bool dark)
-        : base(new TrayMenuColorTable(dark))
-    {
-        _dark = dark;
-    }
-
-    private Color Back => _dark ? TrayMenuColors.BackDark : TrayMenuColors.BackLight;
-    private Color Border => _dark ? TrayMenuColors.BorderDark : TrayMenuColors.BorderLight;
-    private Color Hover => _dark ? TrayMenuColors.HoverDark : TrayMenuColors.HoverLight;
-    private Color Separator => _dark ? TrayMenuColors.SeparatorDark : TrayMenuColors.SeparatorLight;
-    private Color Text => _dark ? TrayMenuColors.TextDark : TrayMenuColors.TextLight;
-
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
     {
         using var brush = new SolidBrush(Back);
@@ -269,24 +280,37 @@ internal sealed class TrayMenuRenderer : ToolStripProfessionalRenderer
         e.Graphics.FillPath(brush, path);
     }
 
+    protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
+    {
+        // 图标垂直位置不信任布局给的 ImageRectangle，强制对齐整行中心
+        var img = e.Item.Image;
+        if (img is null) return;
+        int x = e.ImageRectangle.X;
+        int y = (e.Item.Height - GlyphSize) / 2;
+        e.Graphics.DrawImage(img, x, y);
+    }
+
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
-        // 系统自带的勾是深色位图，深色背景下看不清；用 Segoe 的 CheckMark 字形代替
-        var g = e.Graphics;
-        var r = e.ImageRectangle;
-        if (r.Width <= 0 || r.Height <= 0)
-            r = new Rectangle(6, (e.Item.Height - 16) / 2, 16, 16);
+        // 系统自带的勾是深色位图，深色背景下看不清；用预渲染的 CheckMark 字形位图代替，
+        // 与普通图标同样按整行垂直居中（勾选项不会走 OnRenderItemImage）
+        var img = GetGlyph(CheckGlyph, _dark);
+        int x = e.ImageRectangle.X;
+        int y = (e.Item.Height - GlyphSize) / 2;
+        e.Graphics.DrawImage(img, x, y);
+    }
 
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var font = new Font("Segoe Fluent Icons", 10f, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Text);
-        var sf = new StringFormat
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-        };
-        g.DrawString("\uE73E", font, brush, new RectangleF(r.X, r.Y, r.Width, r.Height), sf);
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        // 文字对齐是关键修复：基类不垂直居中，GDI 从矩形顶部按拉丁字体度量画，
+        // CJK 墨迹整体偏高 3~5px，造成"图标/高亮对不齐"的观感。
+        // 这里改用 TextRenderer 在整行高度上 VerticalCenter，与系统原生菜单同款做法。
+        var item = e.Item;
+        int x = e.TextRectangle.X;
+        var rect = new Rectangle(x, 0, Math.Max(1, item.Width - x - 10), item.Height);
+        TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, rect, e.TextColor,
+            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
