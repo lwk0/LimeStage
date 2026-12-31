@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using LimeStage.Shared;
@@ -10,15 +11,21 @@ namespace LimeStage.Launcher;
 /// 常驻托盘的展台联动检测程序。
 /// 开机自启只启动它；它检测到目标展台进程后，打开青柠展台并结束目标进程。
 /// 配置每次轮询都重新读，所以主程序设置页改完无需重启托盘程序。
+/// 检测循环跑在后台线程（Process 枚举很重），托盘/菜单/UI 回调全部留在 UI 线程，
+/// 否则右键菜单会被轮询卡住。
 /// </summary>
 internal sealed class TrayAppContext : ApplicationContext
 {
     private static int Clamp(int value, int min, int max) =>
         value < min ? min : (value > max ? max : value);
 
-    private readonly NativeTrayMenu.MenuHost _menuHost = new();
     private readonly NotifyIcon _tray;
-    private readonly System.Windows.Forms.Timer _pollTimer;
+    private readonly TrayMenu _menu;
+    // UI 线程创建的隐形控件：后台线程靠它 BeginInvoke 把气球提示等 UI 操作排队回 UI 线程
+    private readonly Control _marshalAnchor;
+    private readonly Thread _pollThread;
+    private volatile bool _pollRunning = true;
+
     private readonly Dictionary<string, DateTime> _lastTriggered = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _suppressUntil = DateTime.MinValue;
     private LauncherConfig _config;
@@ -32,44 +39,58 @@ internal sealed class TrayAppContext : ApplicationContext
         // 注册到「设置 → 应用 → 应用和功能」，卸载青柠展台后可单独卸载检测程序。
         RegisterArpEntry();
 
+        _marshalAnchor = new Control { Visible = false };
+        _ = _marshalAnchor.Handle;   // 提前在 UI 线程创建句柄，供后台线程 BeginInvoke
+
+        _menu = new TrayMenu
+        {
+            IsAutoStartEnabled = IsAutoStartEnabled,
+        };
+        _menu.OpenAppItem.Click += (_, _) => Safe(LaunchMainApp);
+        _menu.OpenConfigItem.Click += (_, _) => Safe(OpenConfigFolder);
+        _menu.AutoStartItem.Click += (_, _) => Safe(ToggleAutoStart);
+        _menu.UninstallItem.Click += (_, _) =>
+        {
+            ExitTray();
+            LauncherUninstaller.RunUninstall(quiet: false, Array.Empty<string>());
+        };
+        _menu.ExitItem.Click += (_, _) => ExitTray();
+
+        // NotifyIcon 挂 ContextMenuStrip：右键自动弹出，点击菜单外任意位置自动收起，
+        // 也不会出现"菜单挂着不关"的经典 Win32 问题。
         _tray = new NotifyIcon
         {
             Icon = LoadIcon(),
             Text = "青柠展台 · 展台联动检测",
+            ContextMenuStrip = _menu,
             Visible = true,
         };
-        _tray.DoubleClick += (_, _) => LaunchMainApp();
-        _tray.MouseUp += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Right) return;
-            var cmd = NativeTrayMenu.Show(_menuHost.Handle, Cursor.Position, IsAutoStartEnabled());
-            switch (cmd)
-            {
-                case NativeTrayMenu.CmdOpenApp:
-                    LaunchMainApp();
-                    break;
-                case NativeTrayMenu.CmdOpenConfig:
-                    OpenConfigFolder();
-                    break;
-                case NativeTrayMenu.CmdAutoStart:
-                    ToggleAutoStart();
-                    break;
-                case NativeTrayMenu.CmdUninstall:
-                    ExitTray();
-                    LauncherUninstaller.RunUninstall(quiet: false, Array.Empty<string>());
-                    break;
-                case NativeTrayMenu.CmdExit:
-                    ExitTray();
-                    break;
-            }
-        };
+        _tray.DoubleClick += (_, _) => Safe(LaunchMainApp);
 
-        _pollTimer = new System.Windows.Forms.Timer
+        _pollThread = new Thread(PollLoop)
         {
-            Interval = Clamp(_config.PollIntervalMs, 200, 10000),
+            IsBackground = true,
+            Name = "LimeStageLauncherPoll",
+            Priority = ThreadPriority.BelowNormal,
         };
-        _pollTimer.Tick += PollTimer_Tick;
-        _pollTimer.Start();
+        _pollThread.Start();
+    }
+
+    private static void Safe(Action action)
+    {
+        try { action(); }
+        catch { /* 菜单动作不能抛异常崩掉托盘 */ }
+    }
+
+    /// <summary>后台线程调用：把气球提示排回 UI 线程（NotifyIcon 只能在 UI 线程用）。</summary>
+    private void ShowBalloon(string message, ToolTipIcon icon)
+    {
+        try
+        {
+            _marshalAnchor.BeginInvoke((MethodInvoker)(() =>
+                _tray.ShowBalloonTip(3000, "青柠展台", message, icon)));
+        }
+        catch { }
     }
 
     private static Icon LoadIcon()
@@ -83,65 +104,65 @@ internal sealed class TrayAppContext : ApplicationContext
         return SystemIcons.Application;
     }
 
-    private void ToggleAutoStart()
+    // ---------- 后台检测循环 ----------
+
+    private void PollLoop()
     {
-        _config = LauncherConfig.Load();
-        _config.StartWithWindows = !IsAutoStartEnabled();
-        _config.Save();
-        var enabled = SyncAutoStart(_config.StartWithWindows);
-        _tray.ShowBalloonTip(2000, "青柠展台",
-            enabled ? "已设置开机自动启动" : "已取消开机自动启动",
-            ToolTipIcon.Info);
+        while (_pollRunning)
+        {
+            var interval = 1000;
+            try
+            {
+                // 每次重新读配置：主程序设置页改完能立刻生效，不用重启托盘程序。
+                _config = LauncherConfig.Load();
+                interval = Clamp(_config.PollIntervalMs, 200, 10000);
+                SyncAutoStart(_config.StartWithWindows);
+
+                if (_config.Enabled && _config.Targets.Count > 0)
+                    ScanTargets();
+            }
+            catch
+            {
+                // 检测循环不能因为个别进程异常而停摆。
+            }
+            Thread.Sleep(interval);
+        }
     }
 
-    private void PollTimer_Tick(object? sender, EventArgs e)
+    private void ScanTargets()
     {
-        try
+        var now = DateTime.Now;
+        if (now < _suppressUntil) return;
+
+        foreach (var proc in Process.GetProcesses())
         {
-            // 每次重新读配置：主程序设置页改完能立刻生效，不用重启托盘程序。
-            _config = LauncherConfig.Load();
-            _pollTimer.Interval = Clamp(_config.PollIntervalMs, 200, 10000);
-            SyncAutoStart(_config.StartWithWindows);
+            if (IsSelf(proc)) continue;
 
-            if (!_config.Enabled || _config.Targets.Count == 0) return;
+            // 高权限进程（如以管理员运行的展台软件）读不到 MainModule.FileName，
+            // 所以路径拿不到也要继续走进程名匹配，不能在这里 continue。
+            string? procPath = null;
+            try { procPath = proc.MainModule?.FileName; }
+            catch { /* 权限不足时 procPath 保持 null，改用进程名匹配 */ }
 
-            var now = DateTime.Now;
-            if (now < _suppressUntil) return;
-
-            foreach (var proc in Process.GetProcesses())
+            foreach (var target in _config.Targets)
             {
-                if (IsSelf(proc)) continue;
+                if (!IsTargetMatch(procPath, proc.ProcessName, target)) continue;
 
-                // 高权限进程（如以管理员运行的展台软件）读不到 MainModule.FileName，
-                // 所以路径拿不到也要继续走进程名匹配，不能在这里 continue。
-                string? procPath = null;
-                try { procPath = proc.MainModule?.FileName; }
-                catch { /* 权限不足时 procPath 保持 null，改用进程名匹配 */ }
+                // 同一个目标 15 秒内只处理一次，避免进程还没退干净被反复触发。
+                if (_lastTriggered.TryGetValue(target, out var last) &&
+                    (now - last) < TimeSpan.FromSeconds(15)) continue;
 
-                foreach (var target in _config.Targets)
-                {
-                    if (!IsTargetMatch(procPath, proc.ProcessName, target)) continue;
+                _lastTriggered[target] = now;
+                _suppressUntil = now.AddSeconds(5);
 
-                    // 同一个目标 15 秒内只处理一次，避免进程还没退干净被反复触发。
-                    if (_lastTriggered.TryGetValue(target, out var last) &&
-                        (now - last) < TimeSpan.FromSeconds(15)) continue;
-
-                    _lastTriggered[target] = now;
-                    _suppressUntil = now.AddSeconds(5);
-
-                    var killed = KillTarget(proc);
-                    LaunchMainApp();
-                    _tray.ShowBalloonTip(3000, "青柠展台",
-                        killed
-                            ? $"检测到展台程序，已启动青柠展台并结束「{proc.ProcessName}」。"
-                            : $"检测到「{proc.ProcessName}」，但无法结束它——请右键托盘图标用管理员身份重启检测程序。",
-                        killed ? ToolTipIcon.Info : ToolTipIcon.Warning);
-                }
+                var killed = KillTarget(proc);
+                LaunchMainApp();
+                ShowBalloon(
+                    killed
+                        ? $"检测到展台程序，已启动青柠展台并结束「{proc.ProcessName}」。"
+                        : $"检测到「{proc.ProcessName}」，但无法结束它——请右键托盘图标用管理员身份重启检测程序。",
+                    killed ? ToolTipIcon.Info : ToolTipIcon.Warning);
             }
-        }
-        catch
-        {
-            // 检测循环不能因为个别进程异常而停摆。
         }
     }
 
@@ -202,9 +223,7 @@ internal sealed class TrayAppContext : ApplicationContext
             path = Path.Combine(AppContext.BaseDirectory, "LimeStage.exe");
         if (!File.Exists(path))
         {
-            _tray.ShowBalloonTip(3000, "青柠展台",
-                "找不到主程序，请先在「设置 → 展台联动」里启动一次主程序以写入包标识。",
-                ToolTipIcon.Warning);
+            ShowBalloon("找不到主程序，请先在「设置 → 展台联动」里启动一次主程序以写入包标识。", ToolTipIcon.Warning);
             return;
         }
         try
@@ -241,13 +260,24 @@ internal sealed class TrayAppContext : ApplicationContext
         catch { }
     }
 
+    private void ToggleAutoStart()
+    {
+        _config = LauncherConfig.Load();
+        _config.StartWithWindows = !IsAutoStartEnabled();
+        _config.Save();
+        var enabled = SyncAutoStart(_config.StartWithWindows);
+        _tray.ShowBalloonTip(2000, "青柠展台",
+            enabled ? "已设置开机自动启动" : "已取消开机自动启动",
+            ToolTipIcon.Info);
+    }
+
     private void ExitTray()
     {
-        _pollTimer.Stop();
-        _pollTimer.Dispose();
+        _pollRunning = false;
         _tray.Visible = false;
         _tray.Dispose();
-        _menuHost.DestroyHandle();
+        _menu.Dispose();
+        _marshalAnchor.Dispose();
         ExitThread();
     }
 
