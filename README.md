@@ -34,6 +34,16 @@ dotnet build -c Debug
 dotnet publish -c Release -p:Platform=x64
 ```
 
+## 自动更新
+
+设置 → 关于页可手动「检查更新」（默认启动后静默检查一次，可在关于页关闭）。
+更新源是 GitHub Releases：
+
+1. 修改 `LimeStage/Package.appxmanifest` 里的 `Identity Version`（如 `1.0.2.0`）；
+2. 用同一张签名证书打包 MSIX（x64）；
+3. 在 GitHub 创建 Release，tag 用 `v1.0.2` 这样的版本号，并把安装包作为资产上传（文件名建议含 `x64`，如 `LimeStage_1.0.2.0_x64.msix`）；
+4. 旧版本应用在关于页点「下载并安装」即可下载并调用系统部署接口更新；若系统要求确认，会自动打开安装窗口。
+
 ## 说明
 
 - 拍照保存目录默认位于「图片\青柠展台」。

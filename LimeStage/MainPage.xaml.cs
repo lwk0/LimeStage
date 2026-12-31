@@ -692,6 +692,9 @@ public sealed partial class MainPage : Page
         // 启动时按设定周期清理一次保存目录
         var cleanDays = GetAutoCleanDays();
         if (cleanDays > 0) _ = RunAutoCleanupAsync(cleanDays);
+
+        // 自动更新：延迟几秒静默检查一次 GitHub 最新 Release
+        StartStartupUpdateCheck();
     }
 
     private static int GetAutoCleanDays()
@@ -5010,6 +5013,8 @@ public sealed partial class MainPage : Page
         foreach (var page in pages)
             page.Visibility = page == target ? Visibility.Visible : Visibility.Collapsed;
 
+        if (tag == "about") RefreshAboutInfo();
+
         // 分页切换：淡入 + 轻微上移，Fluent 缓动曲线
         try
         {
@@ -5355,6 +5360,331 @@ public sealed partial class MainPage : Page
 
         // 展台联动（共享 JSON 配置，托盘程序每次轮询都会重新读）
         LoadLauncherSettings();
+
+        // 关于页：版本号 / 自动检查更新开关 / 上次检查结果
+        RefreshAboutInfo();
+    }
+
+    // ---------- 关于 / 自动更新（GitHub Releases） ----------
+
+    private const string AutoCheckUpdateKey = "AutoCheckUpdate";
+    private const string UpdateLastCheckKey = "UpdateLastCheck";
+
+    private bool _suppressAutoCheckUpdate = true;
+    private bool _updateChecking;
+    private bool _updateInstalling;
+    private CancellationTokenSource? _updateInstallCts;
+    private UpdateCheckResult? _latestUpdate;
+    private DispatcherQueueTimer? _startupUpdateTimer;
+
+    private static string GetCurrentVersionFull()
+    {
+        try
+        {
+            var v = Windows.ApplicationModel.Package.Current.Id.Version;
+            return $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
+        }
+        catch { return "1.0.1.0"; }
+    }
+
+    private static bool ReadAutoCheckUpdate()
+    {
+        // 默认开启；兼容 LocalSettings 里存成 bool / int / string 的情况
+        var v = ApplicationData.Current.LocalSettings.Values;
+        if (!v.TryGetValue(AutoCheckUpdateKey, out var o) || o is null) return true;
+        return o switch
+        {
+            bool b => b,
+            int i => i != 0,
+            long l => l != 0,
+            string s when bool.TryParse(s, out var sb) => sb,
+            _ => true,
+        };
+    }
+
+    /// <summary>刷新"关于"页上的动态内容：版本号、自动检查更新开关、更新状态。</summary>
+    private void RefreshAboutInfo()
+    {
+        if (AboutAppVersionText is null) return;
+
+        var full = GetCurrentVersionFull();
+        var shortVer = full.EndsWith(".0") ? full[..^2] : full;
+        if (SettingsHeaderVersionText is not null)
+            SettingsHeaderVersionText.Text = $"青柠展台 · {shortVer}";
+
+        var arch = "";
+        try
+        {
+            arch = " · " + Windows.ApplicationModel.Package.Current.Id.Architecture.ToString().ToLowerInvariant();
+        }
+        catch { }
+        AboutAppVersionText.Text = $"版本 {full}{arch} · WinUI 3";
+
+        _suppressAutoCheckUpdate = true;
+        AutoCheckUpdateSwitch.IsOn = ReadAutoCheckUpdate();
+        _suppressAutoCheckUpdate = false;
+
+        if (_latestUpdate is not null)
+        {
+            ApplyUpdateResultToAbout(_latestUpdate);
+        }
+        else
+        {
+            var last = ReadLastUpdateCheckText();
+            AboutUpdateStatusText.Text = string.IsNullOrEmpty(last)
+                ? "点击「检查更新」获取最新版本"
+                : $"当前版本 v{UpdateService.FormatVersion(UpdateService.GetCurrentVersion())} · 上次检查：{last}";
+        }
+    }
+
+    private static string ReadLastUpdateCheckText()
+    {
+        var v = ApplicationData.Current.LocalSettings.Values;
+        return v.TryGetValue(UpdateLastCheckKey, out var o) && o is string s ? s : "";
+    }
+
+    /// <summary>启动后延迟几秒静默检查更新；窗口加载完成时调用。</summary>
+    private void StartStartupUpdateCheck()
+    {
+        if (!ReadAutoCheckUpdate()) return;
+        _startupUpdateTimer ??= DispatcherQueue.CreateTimer();
+        _startupUpdateTimer.Stop();
+        _startupUpdateTimer.Interval = TimeSpan.FromSeconds(4);
+        _startupUpdateTimer.IsRepeating = false;
+        _startupUpdateTimer.Tick -= StartupUpdateTimer_Tick;
+        _startupUpdateTimer.Tick += StartupUpdateTimer_Tick;
+        _startupUpdateTimer.Start();
+    }
+
+    private async void StartupUpdateTimer_Tick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_updateChecking || _updateInstalling) return;
+        await CheckForUpdatesAsync(manual: false);
+    }
+
+    private async void CheckUpdateBtn_Click(object sender, RoutedEventArgs e)
+        => await CheckForUpdatesAsync(manual: true);
+
+    private void AutoCheckUpdateSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressAutoCheckUpdate) return;
+        var on = AutoCheckUpdateSwitch.IsOn;
+        ApplicationData.Current.LocalSettings.Values[AutoCheckUpdateKey] = on;
+        ShowStatus(on ? "已开启启动时自动检查更新" : "已关闭启动时自动检查更新");
+        if (on && _latestUpdate is null && !_updateChecking) _ = CheckForUpdatesAsync(manual: false);
+    }
+
+    private void OpenReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        var url = _latestUpdate is not null && !string.IsNullOrWhiteSpace(_latestUpdate.ReleaseUrl)
+            ? _latestUpdate.ReleaseUrl
+            : UpdateService.ReleasesPageUrl;
+        OpenInBrowser(url);
+    }
+
+    private static void OpenInBrowser(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_updateChecking || _updateInstalling) return;
+        _updateChecking = true;
+
+        if (CheckUpdateBtn is not null)
+        {
+            CheckUpdateBtn.IsEnabled = false;
+            CheckUpdateBtn.Content = "检查中…";
+        }
+        if (manual && AboutUpdateStatusText is not null)
+            AboutUpdateStatusText.Text = "正在检查更新…";
+
+        try
+        {
+            var result = await UpdateService.CheckAsync();
+            _latestUpdate = result;
+            var stamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm");
+            ApplicationData.Current.LocalSettings.Values[UpdateLastCheckKey] = stamp;
+            ApplyUpdateResultToAbout(result);
+
+            if (result.HasUpdate)
+            {
+                var ver = UpdateService.FormatVersion(result.LatestVersion!);
+                StatusText.Text = result.HasDownload
+                    ? $"发现新版本 v{ver}，可在 设置 → 关于 中下载更新"
+                    : $"发现新版本 v{ver}，请前往 GitHub 发布页下载";
+            }
+            else if (manual)
+            {
+                var cur = UpdateService.FormatVersion(result.CurrentVersion);
+                StatusText.Text = result.HasRelease ? $"当前已是最新版本 v{cur}" : "暂无可用发布版本";
+            }
+        }
+        catch (Exception ex)
+        {
+            LogDiag("CheckUpdate", ex);
+            if (manual)
+            {
+                if (AboutUpdateStatusText is not null)
+                    AboutUpdateStatusText.Text = "检查更新失败，请检查网络连接后重试";
+                ShowStatus("检查更新失败，请检查网络连接");
+            }
+        }
+        finally
+        {
+            _updateChecking = false;
+            if (CheckUpdateBtn is not null)
+            {
+                CheckUpdateBtn.IsEnabled = true;
+                CheckUpdateBtn.Content = "检查更新";
+            }
+        }
+    }
+
+    private void ApplyUpdateResultToAbout(UpdateCheckResult result)
+    {
+        if (AboutUpdateStatusText is null || AboutUpdatePanel is null) return;
+
+        var cur = UpdateService.FormatVersion(result.CurrentVersion);
+        var stamp = ReadLastUpdateCheckText();
+        var stampSuffix = string.IsNullOrEmpty(stamp) ? "" : $" · 检查于 {stamp}";
+
+        if (!result.HasRelease || result.LatestVersion is null)
+        {
+            AboutUpdateStatusText.Text = $"当前版本 v{cur}{stampSuffix} · 仓库暂未发布可用版本";
+            AboutUpdatePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!result.HasUpdate)
+        {
+            AboutUpdateStatusText.Text = $"当前版本 v{cur}，已是最新版本{stampSuffix}";
+            AboutUpdatePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var latest = UpdateService.FormatVersion(result.LatestVersion);
+        AboutUpdateStatusText.Text = $"发现新版本 v{latest}（当前 v{cur}）{stampSuffix}";
+        AboutUpdateTitleText.Text = $"v{latest} 更新内容";
+        var notes = string.IsNullOrWhiteSpace(result.Notes) ? "该版本没有附更新说明，可直接下载安装。" : result.Notes.Trim();
+        if (notes.Length > 800) notes = notes[..800] + "…";
+        AboutUpdateNotesText.Text = notes;
+
+        InstallUpdateBtn.Content = result.HasDownload ? "下载并安装" : "打开发布页";
+        InstallUpdateBtn.IsEnabled = !_updateInstalling;
+        AboutReleasePageBtn.IsEnabled = !_updateInstalling;
+        if (!_updateInstalling)
+        {
+            UpdateProgressBar.Visibility = Visibility.Collapsed;
+            UpdateProgressBar.Value = 0;
+        }
+        AboutUpdatePanel.Visibility = Visibility.Visible;
+    }
+
+    private async void InstallUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateInstalling) return;
+        var upd = _latestUpdate;
+        if (upd is null || !upd.HasUpdate) return;
+
+        if (!upd.HasDownload)
+        {
+            OpenInBrowser(string.IsNullOrWhiteSpace(upd.ReleaseUrl) ? UpdateService.ReleasesPageUrl : upd.ReleaseUrl);
+            return;
+        }
+
+        _updateInstalling = true;
+        InstallUpdateBtn.IsEnabled = false;
+        InstallUpdateBtn.Content = "正在下载…";
+        AboutReleasePageBtn.IsEnabled = false;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressBar.Value = 0;
+        AboutUpdateStatusText.Text = "正在下载更新安装包…";
+
+        _updateInstallCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _updateInstallCts = cts;
+        string? filePath = null;
+        var installed = false;
+
+        try
+        {
+            var dir = System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "updates");
+            System.IO.Directory.CreateDirectory(dir);
+            foreach (var old in System.IO.Directory.GetFiles(dir))
+            {
+                try { System.IO.File.Delete(old); } catch { }
+            }
+
+            var fileName = string.IsNullOrWhiteSpace(upd.AssetName)
+                ? "LimeStage-update.msix"
+                : System.IO.Path.GetFileName(upd.AssetName);
+            filePath = System.IO.Path.Combine(dir, fileName);
+
+            var progress = new Progress<double>(p => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_updateInstalling) return;
+                var pct = Math.Clamp(p * 100, 0, 100);
+                UpdateProgressBar.Value = pct;
+                AboutUpdateStatusText.Text = $"正在下载更新安装包… {pct:0}%";
+            }));
+
+            await UpdateService.DownloadAsync(upd.DownloadUrl, filePath, progress, cts.Token);
+
+            var info = new System.IO.FileInfo(filePath);
+            if (!info.Exists || info.Length < 1024)
+                throw new InvalidDataException("下载的更新包不完整");
+            if (upd.AssetSize > 0 && info.Length != upd.AssetSize)
+                throw new InvalidDataException($"更新包大小不一致（{info.Length} / {upd.AssetSize}）");
+
+            UpdateProgressBar.Value = 100;
+            InstallUpdateBtn.Content = "正在安装…";
+            AboutUpdateStatusText.Text = "下载完成，正在安装更新（应用可能会自动关闭）…";
+            cts.Token.ThrowIfCancellationRequested();
+
+            await UpdateService.InstallAsync(filePath, cts.Token);
+            installed = true;
+
+            // 正常情况下系统会在安装时关闭本应用；还能走到这里说明需要手动重启
+            InstallUpdateBtn.Content = "已安装";
+            AboutUpdateStatusText.Text = "更新已安装，请重新启动青柠展台";
+            StatusText.Text = "更新已安装，请重新启动青柠展台";
+        }
+        catch (OperationCanceledException)
+        {
+            AboutUpdateStatusText.Text = "已取消更新";
+        }
+        catch (Exception ex)
+        {
+            LogDiag("InstallUpdate", ex);
+            // 静默部署失败（如开发版/权限受限）→ 退回系统安装界面，由用户在安装窗口确认
+            var opened = false;
+            try
+            {
+                if (filePath is not null && System.IO.File.Exists(filePath))
+                {
+                    Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+                    opened = true;
+                }
+            }
+            catch { }
+
+            AboutUpdateStatusText.Text = opened
+                ? "自动安装未成功，已打开系统安装窗口，请按提示完成更新"
+                : "更新安装失败：" + ex.Message;
+            InstallUpdateBtn.Content = "重新下载并安装";
+        }
+        finally
+        {
+            if (!installed)
+            {
+                _updateInstalling = false;
+                if (InstallUpdateBtn is not null) InstallUpdateBtn.IsEnabled = true;
+                if (AboutReleasePageBtn is not null) AboutReleasePageBtn.IsEnabled = true;
+            }
+        }
     }
 
     private void ShowStatus(string text)
