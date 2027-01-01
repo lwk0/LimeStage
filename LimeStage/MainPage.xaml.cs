@@ -4197,10 +4197,21 @@ public sealed partial class MainPage : Page
 
         var w = PalettePanel.ActualWidth > 0 ? PalettePanel.ActualWidth : 480d;
         var h = PalettePanel.ActualHeight > 0 ? PalettePanel.ActualHeight : 300d;
-        var left = Math.Clamp((RootGrid.ActualWidth - w) / 2, 8, Math.Max(8, RootGrid.ActualWidth - w - 8));
-        var top = Math.Clamp((RootGrid.ActualHeight - h) / 2, 8, Math.Max(8, RootGrid.ActualHeight - h - 8));
-        Canvas.SetLeft(PalettePanel, left);
-        Canvas.SetTop(PalettePanel, top);
+        // 锚定在色块行末尾的调色板按钮下方弹出，水平居中对齐按钮，超出屏幕时自动回退
+        double left = (RootGrid.ActualWidth - w) / 2;
+        double top = (RootGrid.ActualHeight - h) / 2;
+        if (sender is Button anchor)
+        {
+            var pt = anchor.TransformToVisual(RootGrid).TransformPoint(new WinPoint(0, 0));
+            var aw = anchor.ActualWidth > 0 ? anchor.ActualWidth : 34d;
+            var ah = anchor.ActualHeight > 0 ? anchor.ActualHeight : 34d;
+            left = pt.X + aw / 2 - w / 2;
+            top = pt.Y + ah + 10;
+            // 下方空间不足时改为向上弹出
+            if (top + h > RootGrid.ActualHeight - 8) top = pt.Y - h - 10;
+        }
+        Canvas.SetLeft(PalettePanel, Math.Clamp(left, 8, Math.Max(8, RootGrid.ActualWidth - w - 8)));
+        Canvas.SetTop(PalettePanel, Math.Clamp(top, 8, Math.Max(8, RootGrid.ActualHeight - h - 8)));
         RefreshPaletteMarkers();
         AnimatePanelIn(PalettePanel, PalettePanelTransform);
     }
@@ -6768,6 +6779,18 @@ public sealed partial class MainPage : Page
             dot.Click += WizardSwatch_Click;
             WizardThemeColorPanel.Children.Add(dot);
         }
+        var palette = new Button
+        {
+            Tag = "__palette__",
+            Style = (Style)FirstRunOverlay.Resources["WizSwatchBtn"],
+            Background = new SolidColorBrush(UiColor.FromArgb(0, 0, 0, 0)),
+            BorderBrush = new SolidColorBrush(UiColor.FromArgb(0, 0, 0, 0)),
+            Content = new FontIcon { Glyph = "\uE790", FontSize = 16 },
+        };
+        ToolTipService.SetToolTip(palette, "自定义颜色（调色板）");
+        palette.Click += WizardOpenPaletteBtn_Click;
+        WizardThemeColorPanel.Children.Add(palette);
+
         WizardSelectSwatch(ReadAccentChoice());
     }
 
@@ -6784,7 +6807,10 @@ public sealed partial class MainPage : Page
         var transparent = new SolidColorBrush(UiColor.FromArgb(0, 0, 0, 0));
         var white = new SolidColorBrush(UiColor.FromArgb(255, 255, 255, 255));
         foreach (var b in WizardThemeColorPanel.Children.OfType<Button>())
+        {
+            if ((b.Tag as string) == "__palette__") continue;
             b.BorderBrush = (b.Tag as string) == tag ? white : transparent;
+        }
 
         var color = tag == "__system__" || string.IsNullOrWhiteSpace(tag)
             ? GetSystemAccentColor()
