@@ -1729,10 +1729,11 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="44" Height="44" CornerRadius="10" Background="#FF7ED321"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="青" FontSize="22" FontWeight="Bold" Foreground="White"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Border Width="44" Height="44" CornerRadius="10"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1" VerticalAlignment="Center">
+                                    <Image x:Name="AboutLogoImage" Source="ms-appx:///Assets/LogoLight.png"
+                                           Stretch="Uniform" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="青柠展台" FontSize="16" FontWeight="SemiBold"
@@ -1828,13 +1829,13 @@
                                 </Grid.RowDefinitions>
                                 <Border Grid.RowSpan="2" Width="52" Height="52" CornerRadius="26"
                                         VerticalAlignment="Center">
-                                    <Image Source="ms-appx:///Assets/DeveloperAvatar.png"
+                                    <Image x:Name="AboutDevImage" Source="ms-appx:///Assets/DeveloperAvatar.png"
                                            Stretch="UniformToFill" Width="52" Height="52" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="甘い夢" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock x:Name="AboutDevNameText" Text="lwk0" FontSize="16" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="青柠展台开发者" FontSize="11"
+                                    <TextBlock x:Name="AboutDevSubtitleText" Text="青柠展台开发者" FontSize="11"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                                 <Button Grid.Column="2" Grid.RowSpan="2" VerticalAlignment="Center"
@@ -1880,7 +1881,7 @@
                                 <TextBlock Text="词典数据来自有道、必应与百度翻译的公开网页服务；更新包托管在 GitHub Releases。"
                                            FontSize="11" TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="© 2027 甘い夢 (lwk0) · 青柠展台 LimeStage"
+                                <TextBlock Text="© 2027 lwk0 · 青柠展台 LimeStage"
                                            FontSize="11"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                             </StackPanel>
@@ -1988,11 +1989,8 @@
         <Grid x:Name="SplashOverlay" Background="#FF1F1F1F" Visibility="Visible">
             <StackPanel x:Name="SplashContent" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Spacing="18" Opacity="0">
-                <Border Width="76" Height="76" CornerRadius="38" Background="#FF7ED321"
-                        HorizontalAlignment="Center">
-                    <TextBlock Text="青" FontSize="40" FontWeight="Bold" Foreground="White"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+                <Image Source="ms-appx:///Assets/LogoLight.png" Width="96" Height="96"
+                       HorizontalAlignment="Center" />
                     <TextBlock x:Name="SplashTitle" Text="青柠展台" FontSize="26" FontWeight="SemiBold"
                                Foreground="White" HorizontalAlignment="Center" />
             </StackPanel>
@@ -2039,7 +2037,7 @@
         </ContentDialog>
 
         <!-- ===== 首次启动全屏初始化向导（4 步：欢迎 → 基本设置 → 个性化 → 开发者） ===== -->
-        <Grid x:Name="FirstRunOverlay" Background="#FF070707" Visibility="Collapsed">
+        <Grid x:Name="FirstRunOverlay" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Visibility="Collapsed">
             <Grid.Resources>
                 <Style x:Key="WizSwatchBtn" TargetType="Button">
                     <Setter Property="Width" Value="34" />
@@ -2084,16 +2082,13 @@
                 <!-- ===== 第 1 页：欢迎 ===== -->
                 <StackPanel x:Name="WizPage1" MaxWidth="720" HorizontalAlignment="Center"
                             VerticalAlignment="Center" Spacing="18">
-                    <Border Width="96" Height="96" CornerRadius="48" Background="#FF7ED321"
-                            HorizontalAlignment="Center">
-                        <TextBlock Text="青" FontSize="50" FontWeight="Bold" Foreground="White"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
+                    <Image x:Name="WizLogoImage" Source="ms-appx:///Assets/LogoLight.png"
+                           Width="110" Height="110" HorizontalAlignment="Center" />
                     <TextBlock Text="欢迎使用青柠展台" FontSize="30" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                HorizontalAlignment="Center" />
-                    <TextBlock Text="把镜头里的实物变成清晰的大画面 —— 拍照、词典翻译、镜像与多画面总览，一台设备全搞定。"
-                               FontSize="14" TextWrapping="Wrap" TextAlignment="Center"
+                    <TextBlock Text="为更好的智慧教学而生"
+                               FontSize="15" TextWrapping="Wrap" TextAlignment="Center"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="几步设置，马上开始"
                                FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
@@ -2102,7 +2097,7 @@
             </ScrollViewer>
 
             <!-- 内容区四个页面共用一个布局容器：切换 Visibility -->
-            <Grid Grid.Row="1" Visibility="Collapsed">
+            <Grid x:Name="WizPage2Host" Grid.Row="1" Visibility="Collapsed">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,26">
                     <!-- ===== 第 2 页：基本设置 + 效果预览 ===== -->
                     <StackPanel x:Name="WizPage2" MaxWidth="760" HorizontalAlignment="Center"
@@ -2192,7 +2187,7 @@
                 </ScrollViewer>
             </Grid>
 
-            <Grid Grid.Row="1" Visibility="Collapsed">
+            <Grid x:Name="WizPage3Host" Grid.Row="1" Visibility="Collapsed">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,26">
                     <!-- ===== 第 3 页：个性化 ===== -->
                     <StackPanel x:Name="WizPage3" MaxWidth="760" HorizontalAlignment="Center"
@@ -2276,7 +2271,7 @@
                 </ScrollViewer>
             </Grid>
 
-            <Grid Grid.Row="1" Visibility="Collapsed">
+            <Grid x:Name="WizPage4Host" Grid.Row="1" Visibility="Collapsed">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,26">
                     <!-- ===== 第 4 页：开发者信息 + 捐赠 ===== -->
                     <StackPanel x:Name="WizPage4" MaxWidth="760" HorizontalAlignment="Center"
@@ -2297,11 +2292,11 @@
                                 </Grid.ColumnDefinitions>
                                 <Border Width="64" Height="64" CornerRadius="32"
                                         VerticalAlignment="Center">
-                                    <Image Source="ms-appx:///Assets/DeveloperAvatar.png"
+                                    <Image x:Name="WizDevImage" Source="ms-appx:///Assets/DeveloperAvatar.png"
                                            Stretch="UniformToFill" Width="64" Height="64" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="甘い夢" FontSize="18" FontWeight="SemiBold"
+                                    <TextBlock x:Name="WizDevNameText" Text="lwk0" FontSize="18" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Text="独立开发者 · 青柠展台作者" FontSize="12"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

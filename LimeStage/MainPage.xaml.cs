@@ -356,6 +356,7 @@ public sealed partial class MainPage : Page
     {
         var dark = ActualTheme == ElementTheme.Dark;
         _isDarkTheme = dark;
+        UpdateLogoImages();
 
         var rootBg = dark ? UiColor.FromArgb(255, 7, 7, 7) : UiColor.FromArgb(255, 242, 242, 242);
         var dockBg = dark ? UiColor.FromArgb(0xCC, 0x1A, 0x1A, 0x1A) : UiColor.FromArgb(0xCC, 0xFF, 0xFF, 0xFF);
@@ -695,6 +696,9 @@ public sealed partial class MainPage : Page
 
         // 自动更新：延迟几秒静默检查一次 GitHub 最新 Release
         StartStartupUpdateCheck();
+
+        // 开发者信息：缓存立即显示 + 后台拉 QQ 头像实时同步
+        InitDeveloperInfo();
     }
 
     private static int GetAutoCleanDays()
@@ -737,6 +741,21 @@ public sealed partial class MainPage : Page
             Storyboard.SetTarget(fadeIn, SplashContent);
             Storyboard.SetTargetProperty(fadeIn, "Opacity");
 
+            sb.Children.Add(fadeIn);
+
+            // 首次启动（还没做过初始化设置）：开屏淡入后无缝切向导，不让主界面闪现一拍
+            if (NeedsFirstRunWizard())
+            {
+                sb.Duration = TimeSpan.FromMilliseconds(340);
+                sb.Completed += (_, _) =>
+                {
+                    SplashOverlay.Visibility = Visibility.Collapsed;
+                    MaybeShowFirstRunWizard();
+                };
+                sb.Begin();
+                return;
+            }
+
             var fadeOut = new DoubleAnimation
             {
                 To = 0,
@@ -747,7 +766,6 @@ public sealed partial class MainPage : Page
             Storyboard.SetTarget(fadeOut, SplashOverlay);
             Storyboard.SetTargetProperty(fadeOut, "Opacity");
 
-            sb.Children.Add(fadeIn);
             sb.Children.Add(fadeOut);
             sb.Completed += async (_, _) =>
             {
@@ -6250,11 +6268,115 @@ public sealed partial class MainPage : Page
         }
     }
 
+    // ==================== 开发者信息（QQ 头像实时同步 + 本地缓存兜底） ====================
+
+    private const string DevNickNameKey = "DevNickName";
+    private const string DevQQ = "1916867480";
+    private bool _devInfoRefreshing;
+
+    /// <summary>开发者显示名：LocalSettings 可覆盖，默认 GitHub 用户名。</summary>
+    private string DevNickName
+    {
+        get
+        {
+            var v = ApplicationData.Current.LocalSettings.Values;
+            return v.TryGetValue(DevNickNameKey, out var o) && o is string s && s.Length > 0 ? s : "lwk0";
+        }
+    }
+
+    private string DevAvatarCachePath
+    {
+        get
+        {
+            var dir = ApplicationData.Current.LocalFolder.Path;
+            return System.IO.Path.Combine(dir, "dev_avatar.png");
+        }
+    }
+
+    /// <summary>
+    /// 先用本地缓存立即显示开发者名/头像，再后台从 QQ 头像接口（免登录）拉最新头像；
+    /// 没联网时静默继续用上次的缓存（首次没缓存则用包内默认图）。
+    /// </summary>
+    private async void InitDeveloperInfo()
+    {
+        try
+        {
+            var name = DevNickName;
+            AboutDevNameText.Text = name;
+            WizDevNameText.Text = name;
+
+            var cache = DevAvatarCachePath;
+            if (System.IO.File.Exists(cache))
+                await SetDeveloperAvatarAsync(await System.IO.File.ReadAllBytesAsync(cache));
+        }
+        catch { }
+
+        if (_devInfoRefreshing) return;
+        _devInfoRefreshing = true;
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("LimeStage/1.0");
+            var bytes = await http.GetByteArrayAsync($"https://q1.qlogo.cn/g?b=qq&nk={DevQQ}&s=640");
+            if (bytes is { Length: > 512 })
+            {
+                System.IO.File.WriteAllBytes(DevAvatarCachePath, bytes);
+                await SetDeveloperAvatarAsync(bytes);
+            }
+        }
+        catch
+        {
+            // 网络不可用：保持缓存/默认图
+        }
+        finally
+        {
+            _devInfoRefreshing = false;
+        }
+    }
+
+    private async Task SetDeveloperAvatarAsync(byte[] bytes)
+    {
+        try
+        {
+            var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await ras.WriteAsync(bytes.AsBuffer());
+            ras.Seek(0);
+            var bmp = new BitmapImage();
+            await bmp.SetSourceAsync(ras);
+            AboutDevImage.Source = bmp;
+            WizDevImage.Source = bmp;
+        }
+        catch { }
+    }
+
     // ==================== 首次启动全屏初始化向导 ====================
 
     private const string FirstRunDoneKey = "FirstRunDone";
     private int _wizardStep;
     private bool _wizardInitializing;
+
+    private bool NeedsFirstRunWizard()
+    {
+        try
+        {
+            var s = ApplicationData.Current.LocalSettings.Values;
+            return !(s.TryGetValue(FirstRunDoneKey, out var v) && v is bool b && b);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>应用内 logo 按深浅主题切换：浅色用白底版，深色用深底版（与任务栏图标逻辑一致）。</summary>
+    private void UpdateLogoImages()
+    {
+        try
+        {
+            var light = ActualTheme != ElementTheme.Dark;
+            var bmp = new BitmapImage(new Uri("ms-appx:///Assets/" + (light ? "LogoLight.png" : "LogoDark.png")));
+            if (AboutLogoImage is not null) AboutLogoImage.Source = bmp;
+            if (WizLogoImage is not null) WizLogoImage.Source = bmp;
+        }
+        catch { }
+    }
 
     /// <summary>首次启动（FirstRunDone 未写入）时，在开屏淡出后弹出全屏初始化向导。</summary>
     private void MaybeShowFirstRunWizard()
@@ -6279,6 +6401,7 @@ public sealed partial class MainPage : Page
             WizardShutterSoundSwitch.IsOn = ShutterSoundSwitch.IsOn;
             _wizardInitializing = false;
 
+            UpdateLogoImages();
             WizardGoToStep(0);
             FirstRunOverlay.Visibility = Visibility.Visible;
         }
@@ -6292,9 +6415,10 @@ public sealed partial class MainPage : Page
     {
         _wizardStep = Math.Clamp(step, 0, 3);
         WizPage1.Visibility = _wizardStep == 0 ? Visibility.Visible : Visibility.Collapsed;
-        WizPage2.Visibility = _wizardStep == 1 ? Visibility.Visible : Visibility.Collapsed;
-        WizPage3.Visibility = _wizardStep == 2 ? Visibility.Visible : Visibility.Collapsed;
-        WizPage4.Visibility = _wizardStep == 3 ? Visibility.Visible : Visibility.Collapsed;
+        // 页面内容与外层宿主容器都要切换（宿主 Collapsed 会把整页藏掉）
+        WizPage2Host.Visibility = WizPage2.Visibility = _wizardStep == 1 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage3Host.Visibility = WizPage3.Visibility = _wizardStep == 2 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage4Host.Visibility = WizPage4.Visibility = _wizardStep == 3 ? Visibility.Visible : Visibility.Collapsed;
 
         var active = new SolidColorBrush(UiColor.FromArgb(255, 0x7E, 0xD3, 0x21));
         var idle = new SolidColorBrush(UiColor.FromArgb(255, 0x60, 0x60, 0x60));
