@@ -106,6 +106,10 @@ public sealed partial class MainPage : Page
     private bool _paletteSvDragging, _paletteHueDragging;
     private uint _paletteSvPointerId, _paletteHuePointerId;
 
+    /// <summary>调色板目标：Ink=画笔颜色（笔菜单），Accent=主题色（首次向导）。</summary>
+    private enum PaletteMode { Ink, Accent }
+    private PaletteMode _paletteMode = PaletteMode.Ink;
+
     // 橡皮菜单里的「滑动清屏」
     private bool _clearSlideDragging;
     private uint _clearSlidePointerId;
@@ -4132,6 +4136,7 @@ public sealed partial class MainPage : Page
             return;
         }
         CancelClosingAnimation(PalettePanel);
+        _paletteMode = PaletteMode.Ink;
 
         // 以当前笔色作为调色板初值
         var (ph, ps, pv) = RgbToHsv(_inkColor.R, _inkColor.G, _inkColor.B);
@@ -4161,6 +4166,42 @@ public sealed partial class MainPage : Page
         Canvas.SetLeft(PalettePanel, left);
         Canvas.SetTop(PalettePanel, top);
         RefreshPaletteMarkers();   // 布局完成后再摆一次标记，确保用的是实际尺寸
+        AnimatePanelIn(PalettePanel, PalettePanelTransform);
+    }
+
+    /// <summary>
+    /// 首次向导里的调色板入口：同一个调色板面板（PaletteLayer 顶层），目标改为主题色，
+    /// 以当前主题色初始化 HSV，居中弹出。
+    /// </summary>
+    private void WizardOpenPaletteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (PalettePanel is null) return;
+        if (IsPanelOpen(PalettePanel))
+        {
+            HidePanel(PalettePanel);
+            return;
+        }
+        CancelClosingAnimation(PalettePanel);
+        _paletteMode = PaletteMode.Accent;
+
+        var accent = _accentBrush?.Color ?? GetSystemAccentColor();
+        var (ph, ps, pv) = RgbToHsv(accent.R, accent.G, accent.B);
+        _paletteHue = ph; _paletteSat = ps; _paletteVal = pv;
+        RefreshPaletteView(syncInputs: true);
+
+        PalettePanel.Opacity = 0;
+        PalettePanelTransform.ScaleX = PalettePanelTransform.ScaleY = 1;
+        PalettePanelTransform.TranslateY = 16;
+        PalettePanel.Visibility = Visibility.Visible;
+        PalettePanel.UpdateLayout();
+
+        var w = PalettePanel.ActualWidth > 0 ? PalettePanel.ActualWidth : 480d;
+        var h = PalettePanel.ActualHeight > 0 ? PalettePanel.ActualHeight : 300d;
+        var left = Math.Clamp((RootGrid.ActualWidth - w) / 2, 8, Math.Max(8, RootGrid.ActualWidth - w - 8));
+        var top = Math.Clamp((RootGrid.ActualHeight - h) / 2, 8, Math.Max(8, RootGrid.ActualHeight - h - 8));
+        Canvas.SetLeft(PalettePanel, left);
+        Canvas.SetTop(PalettePanel, top);
+        RefreshPaletteMarkers();
         AnimatePanelIn(PalettePanel, PalettePanelTransform);
     }
 
@@ -4334,6 +4375,17 @@ public sealed partial class MainPage : Page
     private void PaletteApplyBtn_Click(object sender, RoutedEventArgs e)
     {
         var (r, g, b) = HsvToRgb(_paletteHue, _paletteSat, _paletteVal);
+
+        if (_paletteMode == PaletteMode.Accent)
+        {
+            // 向导模式：把选的颜色应用为主题色
+            var accentHex = $"#FF{r:X2}{g:X2}{b:X2}";
+            BridgeSetAccent(accentHex);
+            WizardSelectSwatch(accentHex);
+            HidePanel(PalettePanel);
+            return;
+        }
+
         _inkColor = UiColor.FromArgb(255, r, g, b);
         if (InkPreviewPath is not null) InkPreviewPath.Stroke = new SolidColorBrush(_inkColor);
         // 自定义颜色不在预设网格里，清掉色块选中框
@@ -6439,7 +6491,6 @@ public sealed partial class MainPage : Page
         {
             InitWizardCameraControls();
             StartWizardCameraPreview();
-            WizardRebuildPreview();
         }
         else
         {
@@ -6483,7 +6534,6 @@ public sealed partial class MainPage : Page
     {
         if (_wizardInitializing) return;
         BridgeSetTaskViewZoom(WizardZoomSwitch.IsOn);
-        WizardRebuildPreview();
     }
 
     private void WizardColumns_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -6494,82 +6544,9 @@ public sealed partial class MainPage : Page
         {
             BridgeSetTaskViewColumns(cols);
         }
-        WizardRebuildPreview();
     }
 
-    /// <summary>按当前列数/缩放设置重建模拟画面网格（青柠色调卡片）。</summary>
-    private void WizardRebuildPreview()
-    {
-        if (WizardPreviewGrid is null) return;
-        WizardPreviewGrid.Children.Clear();
-        WizardPreviewGrid.RowDefinitions.Clear();
-        WizardPreviewGrid.ColumnDefinitions.Clear();
-
-        int cols = WizardColumnsCombo.SelectedItem is ComboBoxItem item
-                   && int.TryParse(item.Tag?.ToString(), out var c) && c >= 2 ? c : 3;
-        bool zoom = WizardZoomSwitch.IsOn;
-
-        for (int i = 0; i < cols; i++)
-            WizardPreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int r = 0; r < 2; r++)
-            WizardPreviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-        var shades = new UiColor[]
-        {
-            UiColor.FromArgb(255, 46, 125, 50),
-            UiColor.FromArgb(255, 104, 159, 56),
-            UiColor.FromArgb(255, 27, 94, 32),
-            UiColor.FromArgb(255, 139, 195, 74),
-        };
-        var textBrush = new SolidColorBrush(UiColor.FromArgb(235, 255, 255, 255));
-
-        int total = cols * 2;
-        for (int i = 0; i < total; i++)
-        {
-            var card = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Margin = new Thickness(5),
-                Background = new SolidColorBrush(shades[i % shades.Length]),
-            };
-            var sp = new StackPanel
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            sp.Children.Add(new FontIcon
-            {
-                Glyph = "\uE722",
-                FontSize = zoom ? 28 : 22,
-                Foreground = textBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
-            sp.Children.Add(new TextBlock
-            {
-                Text = $"画面 {i + 1}",
-                FontSize = zoom ? 13 : 11,
-                Foreground = textBrush,
-                Margin = new Thickness(0, 6, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
-            if (zoom)
-            {
-                sp.Children.Add(new FontIcon
-                {
-                    Glyph = "\uE8A3",
-                    FontSize = 12,
-                    Foreground = textBrush,
-                    Margin = new Thickness(0, 4, 0, 0),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
-            }
-            card.Child = sp;
-            Grid.SetRow(card, i / cols);
-            Grid.SetColumn(card, i % cols);
-            WizardPreviewGrid.Children.Add(card);
-        }
-    }
-
+    // ---------- 第 2 页：摄像头预览 / 选择摄像头 / 方向 ----------
     // ---------- 第 2 页：摄像头预览 / 选择摄像头 / 方向 ----------
 
     private MediaPlayer? _wizardPlayer;
@@ -6748,32 +6725,6 @@ public sealed partial class MainPage : Page
     {
         if (_wizardInitializing) return;
         BridgeSetShutterSound(WizardShutterSoundSwitch.IsOn);
-    }
-
-    private void WizardHexBox_GotFocus(object sender, RoutedEventArgs e)
-        => WizardHexBox.SelectAll();
-
-    private void WizardPaletteApplyBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var text = WizardHexBox.Text.Trim().TrimStart('#');
-        if (text.Length == 6) text = "FF" + text; // #RRGGBB 自动补不透明
-        if (text.Length != 8)
-        {
-            ShowStatus("颜色格式不对，请输入 #RRGGBB 或 #AARRGGBB");
-            return;
-        }
-        try
-        {
-            var color = ParseColor(text);
-            var hex = $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
-            BridgeSetAccent(hex);
-            WizardSelectSwatch(hex);
-            ShowStatus("已应用自定义主题色");
-        }
-        catch
-        {
-            ShowStatus("颜色格式不对，请输入 #RRGGBB 或 #AARRGGBB");
-        }
     }
 
     private async void WizardCustomSoundBtn_Click(object sender, RoutedEventArgs e)
