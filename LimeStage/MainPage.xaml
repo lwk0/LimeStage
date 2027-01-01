@@ -1863,147 +1863,6 @@
                 IsHitTestVisible="False" HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch" />
 
-        <!-- 调色板独立层：笔菜单与首次向导共用（放顶层，向导打开时也可弹出二级菜单） -->
-        <Canvas x:Name="PaletteLayer">
-                <!-- ===== 三级菜单：调色板（参考 Windows 画图「编辑颜色」，面积较大） =====
-                     左侧色域方块 + 竖向色相条，右侧 #RRGGBB 与 R/G/B 输入框，底部预览 + 确定/取消。
-                     颜色完全由代码用渐变叠层绘制，不依赖位图资源；背景/文字用 ThemeResource 自动适配深浅色。 -->
-                <Border x:Name="PalettePanel" Width="480" Padding="16" CornerRadius="14"
-                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                        Visibility="Collapsed" Canvas.Left="0" Canvas.Top="0"
-                        RenderTransformOrigin="0.5,1">
-                    <Border.RenderTransform>
-                        <CompositeTransform x:Name="PalettePanelTransform" />
-                    </Border.RenderTransform>
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="编辑颜色" FontSize="14" FontWeight="SemiBold"
-                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <!-- 色域方块：底色 = 当前色相，叠一层 白→透明（饱和度）和一层 透明→黑（明度） -->
-                            <Border x:Name="PaletteSvBox" Grid.Column="0" Width="224" Height="176"
-                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
-                                    Background="#FFFF0000"
-                                    PointerPressed="PaletteSv_PointerPressed"
-                                    PointerMoved="PaletteSv_PointerMoved"
-                                    PointerReleased="PaletteSv_PointerReleased"
-                                    PointerCanceled="PaletteSv_Cancelled"
-                                    PointerCaptureLost="PaletteSv_Cancelled">
-                                <Grid>
-                                    <Rectangle IsHitTestVisible="False">
-                                        <Rectangle.Fill>
-                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                                <GradientStop Color="#FFFFFFFF" Offset="0" />
-                                                <GradientStop Color="#00FFFFFF" Offset="1" />
-                                            </LinearGradientBrush>
-                                        </Rectangle.Fill>
-                                    </Rectangle>
-                                    <Rectangle IsHitTestVisible="False">
-                                        <Rectangle.Fill>
-                                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                                <GradientStop Color="#00000000" Offset="0" />
-                                                <GradientStop Color="#FF000000" Offset="1" />
-                                            </LinearGradientBrush>
-                                        </Rectangle.Fill>
-                                    </Rectangle>
-                                    <Canvas x:Name="PaletteSvCanvas" IsHitTestVisible="False">
-                                        <Ellipse x:Name="PaletteSvMarkerOuter" Width="18" Height="18"
-                                                 Stroke="#FF000000" StrokeThickness="1.5" />
-                                        <Ellipse x:Name="PaletteSvMarker" Width="14" Height="14"
-                                                 Stroke="#FFFFFFFF" StrokeThickness="2" />
-                                    </Canvas>
-                                </Grid>
-                            </Border>
-
-                            <!-- 色相条：红→黄→绿→青→蓝→品红→红 -->
-                            <Border x:Name="PaletteHueBar" Grid.Column="1" Width="26" Height="176"
-                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
-                                    PointerPressed="PaletteHue_PointerPressed"
-                                    PointerMoved="PaletteHue_PointerMoved"
-                                    PointerReleased="PaletteHue_PointerReleased"
-                                    PointerCanceled="PaletteHue_Cancelled"
-                                    PointerCaptureLost="PaletteHue_Cancelled">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                        <GradientStop Color="#FFFF0000" Offset="0" />
-                                        <GradientStop Color="#FFFFFF00" Offset="0.1667" />
-                                        <GradientStop Color="#FF00FF00" Offset="0.3333" />
-                                        <GradientStop Color="#FF00FFFF" Offset="0.5" />
-                                        <GradientStop Color="#FF0000FF" Offset="0.6667" />
-                                        <GradientStop Color="#FFFF00FF" Offset="0.8333" />
-                                        <GradientStop Color="#FFFF0000" Offset="1" />
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <Canvas x:Name="PaletteHueCanvas" IsHitTestVisible="False">
-                                    <Border x:Name="PaletteHueMarker" Width="26" Height="4"
-                                            Background="White" BorderBrush="Black" BorderThickness="1" />
-                                </Canvas>
-                            </Border>
-
-                            <!-- 右侧：十六进制 + RGB 输入 + 预览 -->
-                            <StackPanel Grid.Column="2" Spacing="8">
-                                <TextBox x:Name="PaletteHexBox" MaxLength="7" PlaceholderText="#RRGGBB"
-                                         FontFamily="Consolas" FontSize="13"
-                                         TextChanged="PaletteHexBox_TextChanged"
-                                         AutomationProperties.Name="十六进制颜色" />
-                                <Grid ColumnSpacing="8" RowSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="40" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Text="红色" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="PaletteRBox" MaxLength="3"
-                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
-                                             AutomationProperties.Name="红色" />
-                                    <TextBlock Grid.Row="1" Text="绿色" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="PaletteGBox" MaxLength="3"
-                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
-                                             AutomationProperties.Name="绿色" />
-                                    <TextBlock Grid.Row="2" Text="蓝色" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="PaletteBBox" MaxLength="3"
-                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
-                                             AutomationProperties.Name="蓝色" />
-                                </Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="预览" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Border x:Name="PalettePreviewSwatch" Width="56" Height="26" CornerRadius="4"
-                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
-                                            Background="#FFFF0000" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" x:Name="PaletteApplyBtn" Style="{StaticResource InkPanelBtn}"
-                                    Height="36" Content="确定" Click="PaletteApplyBtn_Click"
-                                    AutomationProperties.Name="确定颜色" />
-                            <Button Grid.Column="1" Style="{StaticResource InkPanelBtn}"
-                                    Height="36" Content="取消" Click="PaletteCancelBtn_Click"
-                                    AutomationProperties.Name="取消" />
-                        </Grid>
-                    </StackPanel>
-                </Border>
-        </Canvas>
 
         <!-- ===== 摄像头无法打开：提示检查连接，并可直接切换摄像头重试 ===== -->
         <ContentDialog x:Name="CameraErrorDialog"
@@ -2447,5 +2306,147 @@
                         Click="WizardNextBtn_Click" Content="开始设置" />
             </Grid>
         </Grid>
+
+        <!-- 调色板独立层：笔菜单与首次向导共用（放顶层，向导打开时也可弹出二级菜单） -->
+        <Canvas x:Name="PaletteLayer">
+                <!-- ===== 三级菜单：调色板（参考 Windows 画图「编辑颜色」，面积较大） =====
+                     左侧色域方块 + 竖向色相条，右侧 #RRGGBB 与 R/G/B 输入框，底部预览 + 确定/取消。
+                     颜色完全由代码用渐变叠层绘制，不依赖位图资源；背景/文字用 ThemeResource 自动适配深浅色。 -->
+                <Border x:Name="PalettePanel" Width="480" Padding="16" CornerRadius="14"
+                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        Visibility="Collapsed" Canvas.Left="0" Canvas.Top="0"
+                        RenderTransformOrigin="0.5,1">
+                    <Border.RenderTransform>
+                        <CompositeTransform x:Name="PalettePanelTransform" />
+                    </Border.RenderTransform>
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="编辑颜色" FontSize="14" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 色域方块：底色 = 当前色相，叠一层 白→透明（饱和度）和一层 透明→黑（明度） -->
+                            <Border x:Name="PaletteSvBox" Grid.Column="0" Width="224" Height="176"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Background="#FFFF0000"
+                                    PointerPressed="PaletteSv_PointerPressed"
+                                    PointerMoved="PaletteSv_PointerMoved"
+                                    PointerReleased="PaletteSv_PointerReleased"
+                                    PointerCanceled="PaletteSv_Cancelled"
+                                    PointerCaptureLost="PaletteSv_Cancelled">
+                                <Grid>
+                                    <Rectangle IsHitTestVisible="False">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop Color="#FFFFFFFF" Offset="0" />
+                                                <GradientStop Color="#00FFFFFF" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Rectangle IsHitTestVisible="False">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                <GradientStop Color="#00000000" Offset="0" />
+                                                <GradientStop Color="#FF000000" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Canvas x:Name="PaletteSvCanvas" IsHitTestVisible="False">
+                                        <Ellipse x:Name="PaletteSvMarkerOuter" Width="18" Height="18"
+                                                 Stroke="#FF000000" StrokeThickness="1.5" />
+                                        <Ellipse x:Name="PaletteSvMarker" Width="14" Height="14"
+                                                 Stroke="#FFFFFFFF" StrokeThickness="2" />
+                                    </Canvas>
+                                </Grid>
+                            </Border>
+
+                            <!-- 色相条：红→黄→绿→青→蓝→品红→红 -->
+                            <Border x:Name="PaletteHueBar" Grid.Column="1" Width="26" Height="176"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                    PointerPressed="PaletteHue_PointerPressed"
+                                    PointerMoved="PaletteHue_PointerMoved"
+                                    PointerReleased="PaletteHue_PointerReleased"
+                                    PointerCanceled="PaletteHue_Cancelled"
+                                    PointerCaptureLost="PaletteHue_Cancelled">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                        <GradientStop Color="#FFFF0000" Offset="0" />
+                                        <GradientStop Color="#FFFFFF00" Offset="0.1667" />
+                                        <GradientStop Color="#FF00FF00" Offset="0.3333" />
+                                        <GradientStop Color="#FF00FFFF" Offset="0.5" />
+                                        <GradientStop Color="#FF0000FF" Offset="0.6667" />
+                                        <GradientStop Color="#FFFF00FF" Offset="0.8333" />
+                                        <GradientStop Color="#FFFF0000" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Canvas x:Name="PaletteHueCanvas" IsHitTestVisible="False">
+                                    <Border x:Name="PaletteHueMarker" Width="26" Height="4"
+                                            Background="White" BorderBrush="Black" BorderThickness="1" />
+                                </Canvas>
+                            </Border>
+
+                            <!-- 右侧：十六进制 + RGB 输入 + 预览 -->
+                            <StackPanel Grid.Column="2" Spacing="8">
+                                <TextBox x:Name="PaletteHexBox" MaxLength="7" PlaceholderText="#RRGGBB"
+                                         FontFamily="Consolas" FontSize="13"
+                                         TextChanged="PaletteHexBox_TextChanged"
+                                         AutomationProperties.Name="十六进制颜色" />
+                                <Grid ColumnSpacing="8" RowSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="40" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Text="红色" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="PaletteRBox" MaxLength="3"
+                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
+                                             AutomationProperties.Name="红色" />
+                                    <TextBlock Grid.Row="1" Text="绿色" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="PaletteGBox" MaxLength="3"
+                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
+                                             AutomationProperties.Name="绿色" />
+                                    <TextBlock Grid.Row="2" Text="蓝色" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="PaletteBBox" MaxLength="3"
+                                             FontSize="13" TextChanged="PaletteRgbBox_TextChanged"
+                                             AutomationProperties.Name="蓝色" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="预览" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Border x:Name="PalettePreviewSwatch" Width="56" Height="26" CornerRadius="4"
+                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                            Background="#FFFF0000" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" x:Name="PaletteApplyBtn" Style="{StaticResource InkPanelBtn}"
+                                    Height="36" Content="确定" Click="PaletteApplyBtn_Click"
+                                    AutomationProperties.Name="确定颜色" />
+                            <Button Grid.Column="1" Style="{StaticResource InkPanelBtn}"
+                                    Height="36" Content="取消" Click="PaletteCancelBtn_Click"
+                                    AutomationProperties.Name="取消" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+        </Canvas>
     </Grid>
 </Page>
