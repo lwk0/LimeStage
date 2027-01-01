@@ -6517,10 +6517,12 @@ public sealed partial class MainPage : Page
     {
         try
         {
-            const double shift = 56.0;
-            var outDur = TimeSpan.FromMilliseconds(150);
-            var inDur = TimeSpan.FromMilliseconds(220);
-            var inDelay = TimeSpan.FromMilliseconds(60);
+            const double shift = 40.0;
+            var outDur = TimeSpan.FromMilliseconds(90);
+            var inDur = TimeSpan.FromMilliseconds(140);
+            var inDelay = TimeSpan.FromMilliseconds(20);
+            EasingFunctionBase EasingIn() => new CubicEase { EasingMode = EasingMode.EaseIn };
+            EasingFunctionBase EasingOut() => new CubicEase { EasingMode = EasingMode.EaseOut };
 
             UIElement? Host(int s) => s switch
             {
@@ -6538,8 +6540,8 @@ public sealed partial class MainPage : Page
                 var oldT = fromHost.RenderTransform;
                 fromHost.RenderTransform = new CompositeTransform();
                 var sb = new Storyboard();
-                var fade = new DoubleAnimation { To = 0, Duration = outDur, EnableDependentAnimation = true };
-                var slide = new DoubleAnimation { To = forward ? -shift : shift, Duration = outDur, EnableDependentAnimation = true };
+                var fade = new DoubleAnimation { To = 0, Duration = outDur, EnableDependentAnimation = true, EasingFunction = EasingIn() };
+                var slide = new DoubleAnimation { To = forward ? -shift : shift, Duration = outDur, EnableDependentAnimation = true, EasingFunction = EasingIn() };
                 Storyboard.SetTarget(fade, fromHost);
                 Storyboard.SetTargetProperty(fade, "Opacity");
                 Storyboard.SetTarget(slide, fromHost);
@@ -6559,8 +6561,8 @@ public sealed partial class MainPage : Page
                 toHost.Opacity = 0;
                 toHost.RenderTransform = new CompositeTransform { TranslateX = forward ? shift : -shift };
                 var sb2 = new Storyboard();
-                var fade2 = new DoubleAnimation { To = 1, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true };
-                var slide2 = new DoubleAnimation { To = 0, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true };
+                var fade2 = new DoubleAnimation { To = 1, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true, EasingFunction = EasingOut() };
+                var slide2 = new DoubleAnimation { To = 0, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true, EasingFunction = EasingOut() };
                 Storyboard.SetTarget(fade2, toHost);
                 Storyboard.SetTargetProperty(fade2, "Opacity");
                 Storyboard.SetTarget(slide2, toHost);
