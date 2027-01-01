@@ -2081,23 +2081,25 @@
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             </StackPanel>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <!-- ===== 第 1 页：欢迎 ===== -->
-                <StackPanel x:Name="WizPage1" MaxWidth="720" HorizontalAlignment="Center"
-                            VerticalAlignment="Center" Spacing="18">
-                    <Image x:Name="WizLogoImage" Source="ms-appx:///Assets/LogoLight.png"
-                           Width="110" Height="110" HorizontalAlignment="Center" />
-                    <TextBlock Text="欢迎使用青柠展台" FontSize="30" FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                               HorizontalAlignment="Center" />
-                    <TextBlock Text="为更好的智慧教学而生"
-                               FontSize="15" TextWrapping="Wrap" TextAlignment="Center"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="几步设置，马上开始"
-                               FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                               HorizontalAlignment="Center" />
-                </StackPanel>
-            </ScrollViewer>
+            <Grid x:Name="WizPage1Host" Grid.Row="1">
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <!-- ===== 第 1 页：欢迎 ===== -->
+                    <StackPanel x:Name="WizPage1" MaxWidth="720" HorizontalAlignment="Center"
+                                VerticalAlignment="Center" Spacing="18">
+                        <Image x:Name="WizLogoImage" Source="ms-appx:///Assets/LogoLight.png"
+                               Width="110" Height="110" HorizontalAlignment="Center" />
+                        <TextBlock Text="欢迎使用青柠展台" FontSize="30" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="为更好的智慧教学而生"
+                                   FontSize="15" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="几步设置，马上开始"
+                                   FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
 
             <!-- 内容区四个页面共用一个布局容器：切换 Visibility -->
             <Grid x:Name="WizPage2Host" Grid.Row="1" Visibility="Collapsed">

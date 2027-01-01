@@ -6463,31 +6463,38 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private void WizardGoToStep(int step)
+    private void WizardGoToStep(int step) => WizardGoToStep(step, forward: true);
+
+    private void WizardGoToStep(int step, bool forward)
     {
+        var from = _wizardStep;
         _wizardStep = Math.Clamp(step, 0, 3);
-        WizPage1.Visibility = _wizardStep == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var to = _wizardStep;
+
+        WizPage1.Visibility = to == 0 ? Visibility.Visible : Visibility.Collapsed;
         // 页面内容与外层宿主容器都要切换（宿主 Collapsed 会把整页藏掉）
-        WizPage2Host.Visibility = WizPage2.Visibility = _wizardStep == 1 ? Visibility.Visible : Visibility.Collapsed;
-        WizPage3Host.Visibility = WizPage3.Visibility = _wizardStep == 2 ? Visibility.Visible : Visibility.Collapsed;
-        WizPage4Host.Visibility = WizPage4.Visibility = _wizardStep == 3 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage2Host.Visibility = WizPage2.Visibility = to == 1 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage3Host.Visibility = WizPage3.Visibility = to == 2 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage4Host.Visibility = WizPage4.Visibility = to == 3 ? Visibility.Visible : Visibility.Collapsed;
 
         var active = new SolidColorBrush(UiColor.FromArgb(255, 0x7E, 0xD3, 0x21));
         var idle = new SolidColorBrush(UiColor.FromArgb(255, 0x60, 0x60, 0x60));
-        WizDot1.Fill = _wizardStep == 0 ? active : idle;
-        WizDot2.Fill = _wizardStep == 1 ? active : idle;
-        WizDot3.Fill = _wizardStep == 2 ? active : idle;
-        WizDot4.Fill = _wizardStep == 3 ? active : idle;
+        WizDot1.Fill = to == 0 ? active : idle;
+        WizDot2.Fill = to == 1 ? active : idle;
+        WizDot3.Fill = to == 2 ? active : idle;
+        WizDot4.Fill = to == 3 ? active : idle;
 
-        WizardBackBtn.Visibility = _wizardStep == 0 ? Visibility.Collapsed : Visibility.Visible;
-        WizardNextBtn.Content = _wizardStep switch
+        WizardBackBtn.Visibility = to == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WizardNextBtn.Content = to switch
         {
             0 => "开始设置",
             3 => "开始使用",
             _ => "下一步",
         };
 
-        if (_wizardStep == 1)
+        if (from != to) WizardAnimateStep(from, to, forward);
+
+        if (to == 1)
         {
             InitWizardCameraControls();
             StartWizardCameraPreview();
@@ -6496,21 +6503,89 @@ public sealed partial class MainPage : Page
         {
             StopWizardCameraPreview();
         }
-        if (_wizardStep == 2)
+        if (to == 2)
         {
             WizardBuildSwatches();
             UpdateWizardShutterSoundText();
         }
     }
 
+    /// <summary>
+    /// 向导翻页动画：旧页淡出并沿切换方向滑出，新页从反方向滑入淡入（前进从右进，后退从左进）。
+    /// </summary>
+    private void WizardAnimateStep(int fromStep, int toStep, bool forward)
+    {
+        try
+        {
+            const double shift = 56.0;
+            var outDur = TimeSpan.FromMilliseconds(150);
+            var inDur = TimeSpan.FromMilliseconds(220);
+            var inDelay = TimeSpan.FromMilliseconds(60);
+
+            UIElement? Host(int s) => s switch
+            {
+                0 => WizPage1Host,
+                1 => WizPage2Host,
+                2 => WizPage3Host,
+                _ => (UIElement?)WizPage4Host,
+            };
+
+            var fromHost = Host(fromStep);
+            var toHost = Host(toStep);
+
+            if (fromHost is not null && !ReferenceEquals(fromHost, toHost))
+            {
+                var oldT = fromHost.RenderTransform;
+                fromHost.RenderTransform = new CompositeTransform();
+                var sb = new Storyboard();
+                var fade = new DoubleAnimation { To = 0, Duration = outDur, EnableDependentAnimation = true };
+                var slide = new DoubleAnimation { To = forward ? -shift : shift, Duration = outDur, EnableDependentAnimation = true };
+                Storyboard.SetTarget(fade, fromHost);
+                Storyboard.SetTargetProperty(fade, "Opacity");
+                Storyboard.SetTarget(slide, fromHost);
+                Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(CompositeTransform.TranslateX)");
+                sb.Children.Add(fade);
+                sb.Children.Add(slide);
+                sb.Completed += (_, _) =>
+                {
+                    fromHost.Opacity = 1;
+                    fromHost.RenderTransform = oldT;
+                };
+                sb.Begin();
+            }
+
+            if (toHost is not null)
+            {
+                toHost.Opacity = 0;
+                toHost.RenderTransform = new CompositeTransform { TranslateX = forward ? shift : -shift };
+                var sb2 = new Storyboard();
+                var fade2 = new DoubleAnimation { To = 1, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true };
+                var slide2 = new DoubleAnimation { To = 0, Duration = inDur, BeginTime = inDelay, EnableDependentAnimation = true };
+                Storyboard.SetTarget(fade2, toHost);
+                Storyboard.SetTargetProperty(fade2, "Opacity");
+                Storyboard.SetTarget(slide2, toHost);
+                Storyboard.SetTargetProperty(slide2, "(UIElement.RenderTransform).(CompositeTransform.TranslateX)");
+                sb2.Children.Add(fade2);
+                sb2.Children.Add(slide2);
+                sb2.Completed += (_, _) =>
+                {
+                    toHost.Opacity = 1;
+                    toHost.RenderTransform = null;
+                };
+                sb2.Begin();
+            }
+        }
+        catch { }
+    }
+
     private void WizardBackBtn_Click(object sender, RoutedEventArgs e)
-        => WizardGoToStep(_wizardStep - 1);
+        => WizardGoToStep(_wizardStep - 1, forward: false);
 
     private void WizardNextBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_wizardStep < 3)
         {
-            WizardGoToStep(_wizardStep + 1);
+            WizardGoToStep(_wizardStep + 1, forward: true);
             return;
         }
 
