@@ -2367,7 +2367,7 @@
                         <StackPanel Spacing="2">
                             <TextBlock Text="认识一下作者" FontSize="24" FontWeight="SemiBold"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                            <TextBlock Text="喜欢的话还请支持下" FontSize="13"
+                            <TextBlock Text="此项目由 lwk0 业余维护，喜欢的还请点个 star" FontSize="13"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                         <Border Style="{StaticResource WizCard}">
