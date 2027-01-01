@@ -2164,18 +2164,82 @@
                             </Grid>
                         </Border>
                         <Border Style="{StaticResource WizCard}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="24" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE722;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="选择摄像头" FontSize="13"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="2" x:Name="WizardCameraCombo" Width="240"
+                                          SelectionChanged="WizardCamera_SelectionChanged" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource WizCard}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="24" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE7AD;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="默认摄像头方向" FontSize="13"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="2" x:Name="WizardRotationCombo" Width="150"
+                                          SelectionChanged="WizardRotation_SelectionChanged">
+                                    <ComboBoxItem Content="默认（不旋转）" Tag="0" />
+                                    <ComboBoxItem Content="旋转 90°" Tag="90" />
+                                    <ComboBoxItem Content="旋转 180°" Tag="180" />
+                                    <ComboBoxItem Content="旋转 270°" Tag="270" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource WizCard}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE714;" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="摄像头画面预览" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="方向调整会实时生效" FontSize="11"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Border CornerRadius="8" Background="#FF141414" Height="220"
+                                        Clip="{x:Null}">
+                                    <Grid>
+                                        <MediaPlayerElement x:Name="WizardPreviewPlayer" Stretch="UniformToFill"
+                                                            AutoPlay="True" Opacity="0.999"
+                                                            RenderTransformOrigin="0.5,0.5">
+                                            <MediaPlayerElement.RenderTransform>
+                                                <RotateTransform x:Name="WizardPreviewTransform" Angle="0" />
+                                            </MediaPlayerElement.RenderTransform>
+                                        </MediaPlayerElement>
+                                        <TextBlock x:Name="WizardCameraHintText" Text="摄像头预览不可用"
+                                                   FontSize="12" Foreground="#FF888888"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource WizCard}">
                             <StackPanel Spacing="10">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE7F4;" FontSize="14" VerticalAlignment="Center" />
-                                    <TextBlock Text="效果预览" FontSize="13" FontWeight="SemiBold"
+                                    <TextBlock Text="画面布局预览" FontSize="13" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                VerticalAlignment="Center" />
-                                    <TextBlock Text="画面布局随上方设置实时变化" FontSize="11"
+                                    <TextBlock Text="总览布局随上方设置实时变化" FontSize="11"
                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                                 <Border CornerRadius="8" Background="#FF141414" Padding="10"
-                                        Height="190">
+                                        Height="170">
                                     <Grid x:Name="WizardPreviewGrid" />
                                 </Border>
                                 <TextBlock Text="开启手势缩放后，总览里的画面支持双指放大查看细节。"
@@ -2234,6 +2298,16 @@
                                 </StackPanel>
                                 <StackPanel x:Name="WizardThemeColorPanel" Orientation="Horizontal"
                                             Spacing="10" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBox x:Name="WizardHexBox" Width="150" MaxLength="9"
+                                             PlaceholderText="#FFRRGGBB" Header=""
+                                             GotFocus="WizardHexBox_GotFocus" />
+                                    <Button Content="应用自定义色" Click="WizardPaletteApplyBtn_Click"
+                                            VerticalAlignment="Center" />
+                                    <TextBlock Text="支持 8 位 HEX（含透明度 FF），例如 #FF7ED321"
+                                               FontSize="11" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -2265,6 +2339,33 @@
                                               OnContent="" OffContent="" MinWidth="0"
                                               HorizontalAlignment="Right" VerticalAlignment="Center"
                                               Toggled="WizardShutterSound_Toggled" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource WizCard}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="24" />
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE767;" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="快门音效" FontSize="13"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <Grid Grid.Column="2" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="WizardShutterSoundText" Text="默认音效" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <Button Grid.Column="1" Content="自定义" Width="80" Height="32"
+                                            Click="WizardCustomSoundBtn_Click" />
+                                    <Button Grid.Column="2" Content="恢复默认" Width="80" Height="32"
+                                            Click="WizardResetSoundBtn_Click" />
+                                </Grid>
                             </Grid>
                         </Border>
                     </StackPanel>

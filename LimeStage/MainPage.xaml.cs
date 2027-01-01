@@ -6435,8 +6435,21 @@ public sealed partial class MainPage : Page
             _ => "下一步",
         };
 
-        if (_wizardStep == 1) WizardRebuildPreview();
-        if (_wizardStep == 2) WizardBuildSwatches();
+        if (_wizardStep == 1)
+        {
+            InitWizardCameraControls();
+            StartWizardCameraPreview();
+            WizardRebuildPreview();
+        }
+        else
+        {
+            StopWizardCameraPreview();
+        }
+        if (_wizardStep == 2)
+        {
+            WizardBuildSwatches();
+            UpdateWizardShutterSoundText();
+        }
     }
 
     private void WizardBackBtn_Click(object sender, RoutedEventArgs e)
@@ -6451,6 +6464,7 @@ public sealed partial class MainPage : Page
         }
 
         // 完成：标记已初始化，收起向导，把向导里的选择同步回主设置 UI
+        StopWizardCameraPreview();
         ApplicationData.Current.LocalSettings.Values[FirstRunDoneKey] = true;
         FirstRunOverlay.Visibility = Visibility.Collapsed;
         LoadAllSettings();
@@ -6556,6 +6570,104 @@ public sealed partial class MainPage : Page
         }
     }
 
+    // ---------- 第 2 页：摄像头预览 / 选择摄像头 / 方向 ----------
+
+    private MediaPlayer? _wizardPlayer;
+    private MediaSource? _wizardSource;
+    private bool _wizardCamControlsReady;
+
+    private void InitWizardCameraControls()
+    {
+        if (_wizardCamControlsReady) return;
+        _wizardCamControlsReady = true;
+
+        try
+        {
+            var currentId = BridgeGetCurrentCameraId();
+            var items = BridgeGetCameras();
+            var idx = -1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                WizardCameraCombo.Items.Add(new ComboBoxItem { Content = items[i].Name, Tag = items[i].Id });
+                if (items[i].Id == currentId) idx = i;
+            }
+            WizardCameraCombo.SelectedIndex = idx >= 0 ? idx : (items.Count > 0 ? 0 : -1);
+        }
+        catch { }
+
+        try
+        {
+            var rot = ApplicationData.Current.LocalSettings.Values.TryGetValue("CameraRotation", out var rv) && rv is int ri ? ri : 0;
+            WizardPreviewTransform.Angle = rot;
+            WizardRotationCombo.SelectedIndex = rot switch { 90 => 1, 180 => 2, 270 => 3, _ => 0 };
+        }
+        catch { }
+    }
+
+    private async void WizardCamera_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_wizardInitializing || !_wizardCamControlsReady) return;
+        if (WizardCameraCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string id) return;
+        try
+        {
+            StopWizardCameraPreview();
+            await BridgeSwitchCameraAsync(id);
+        }
+        catch { }
+        StartWizardCameraPreview();
+    }
+
+    private void WizardRotation_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_wizardInitializing || !_wizardCamControlsReady) return;
+        if (WizardRotationCombo.SelectedItem is not ComboBoxItem item) return;
+        if (!int.TryParse(item.Tag?.ToString(), out var deg)) return;
+        BridgeSetCameraRotation(deg);
+        WizardPreviewTransform.Angle = deg;
+    }
+
+    private void StartWizardCameraPreview()
+    {
+        if (WizardPreviewPlayer is null) return;
+        try
+        {
+            var aux = _camera.CreateAuxPreviewSource();
+            if (aux is null)
+            {
+                ShowWizardCameraHint("摄像头尚未就绪，稍后再翻回本页会自动重试");
+                return;
+            }
+            var player = new MediaPlayer { AutoPlay = true };
+            try { player.CommandManager.IsEnabled = false; } catch { }
+            try { player.SystemMediaTransportControls.IsEnabled = false; } catch { }
+            player.MediaFailed += (_, e) =>
+                DispatcherQueue.TryEnqueue(() => ShowWizardCameraHint($"摄像头预览不可用：{e.ErrorMessage}"));
+            player.Source = aux;
+            WizardPreviewPlayer.SetMediaPlayer(player);
+            _wizardPlayer = player;
+            _wizardSource = aux;
+            WizardCameraHintText.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            ShowWizardCameraHint("摄像头预览不可用：" + ex.Message);
+        }
+    }
+
+    private void StopWizardCameraPreview()
+    {
+        try { _wizardPlayer?.Dispose(); } catch { }
+        try { _wizardSource?.Dispose(); } catch { }
+        _wizardPlayer = null;
+        _wizardSource = null;
+    }
+
+    private void ShowWizardCameraHint(string text)
+    {
+        WizardCameraHintText.Text = text;
+        WizardCameraHintText.Visibility = Visibility.Visible;
+    }
+
     // ---------- 第 3 页：个性化 ----------
 
     private void WizardThemeMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -6636,6 +6748,64 @@ public sealed partial class MainPage : Page
     {
         if (_wizardInitializing) return;
         BridgeSetShutterSound(WizardShutterSoundSwitch.IsOn);
+    }
+
+    private void WizardHexBox_GotFocus(object sender, RoutedEventArgs e)
+        => WizardHexBox.SelectAll();
+
+    private void WizardPaletteApplyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = WizardHexBox.Text.Trim().TrimStart('#');
+        if (text.Length == 6) text = "FF" + text; // #RRGGBB 自动补不透明
+        if (text.Length != 8)
+        {
+            ShowStatus("颜色格式不对，请输入 #RRGGBB 或 #AARRGGBB");
+            return;
+        }
+        try
+        {
+            var color = ParseColor(text);
+            var hex = $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            BridgeSetAccent(hex);
+            WizardSelectSwatch(hex);
+            ShowStatus("已应用自定义主题色");
+        }
+        catch
+        {
+            ShowStatus("颜色格式不对，请输入 #RRGGBB 或 #AARRGGBB");
+        }
+    }
+
+    private async void WizardCustomSoundBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker();
+            picker.FileTypeFilter.Add(".mp3");
+            picker.FileTypeFilter.Add(".wav");
+            picker.FileTypeFilter.Add(".m4a");
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin!);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            BridgeSetCustomSound(file);
+            UpdateWizardShutterSoundText();
+        }
+        catch (Exception ex) { ShowStatus($"设置音效失败：{ex.Message}"); }
+    }
+
+    private void WizardResetSoundBtn_Click(object sender, RoutedEventArgs e)
+    {
+        BridgeResetShutterSound();
+        UpdateWizardShutterSoundText();
+    }
+
+    private void UpdateWizardShutterSoundText()
+    {
+        var settings = ApplicationData.Current.LocalSettings.Values;
+        WizardShutterSoundText.Text = settings.TryGetValue(ShutterSoundNameKey, out var n) && n is string name
+            ? name
+            : "默认音效";
     }
 
     // ---------- 第 4 页：开发者信息 + 捐赠 ----------
