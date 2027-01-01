@@ -752,6 +752,7 @@ public sealed partial class MainPage : Page
             sb.Completed += async (_, _) =>
             {
                 SplashOverlay.Visibility = Visibility.Collapsed;
+                MaybeShowFirstRunWizard();
                 // 开屏播完后再弹摄像头错误框，避免对话框顶掉开屏动画
                 if (_pendingCameraError is not null)
                 {
@@ -765,6 +766,7 @@ public sealed partial class MainPage : Page
         catch
         {
             SplashOverlay.Visibility = Visibility.Collapsed;
+            MaybeShowFirstRunWizard();
             // 动画异常没跑 Completed，这里兜底把积攒的错误显示出来
             if (_pendingCameraError is not null)
             {
@@ -6247,6 +6249,283 @@ public sealed partial class MainPage : Page
             LauncherInstallPathText.Text = "安装位置：" + LauncherConfig.ExternalLauncherDir;
         }
     }
+
+    // ==================== 首次启动全屏初始化向导 ====================
+
+    private const string FirstRunDoneKey = "FirstRunDone";
+    private int _wizardStep;
+    private bool _wizardInitializing;
+
+    /// <summary>首次启动（FirstRunDone 未写入）时，在开屏淡出后弹出全屏初始化向导。</summary>
+    private void MaybeShowFirstRunWizard()
+    {
+        try
+        {
+            var settings = ApplicationData.Current.LocalSettings.Values;
+            if (settings.TryGetValue(FirstRunDoneKey, out var v) && v is bool b && b) return;
+
+            // 从主设置 UI 当前值初始化向导控件（Loaded 时已 LoadAllSettings）
+            _wizardInitializing = true;
+            WizardFullScreenSwitch.IsOn = FullScreenSwitch.IsOn;
+            WizardZoomSwitch.IsOn = TaskViewZoomSwitch.IsOn;
+            WizardColumnsCombo.SelectedItem = WizardColumnsCombo.Items
+                .OfType<ComboBoxItem>()
+                .FirstOrDefault(i => (i.Tag as string ?? i.Tag?.ToString()) == BridgeGetTaskViewColumns().ToString());
+            var mainMode = (ThemeModeCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+            WizardThemeModeCombo.SelectedItem = WizardThemeModeCombo.Items
+                .OfType<ComboBoxItem>()
+                .FirstOrDefault(i => (i.Tag as string) == mainMode)
+                ?? WizardThemeModeCombo.Items[0];
+            WizardShutterSoundSwitch.IsOn = ShutterSoundSwitch.IsOn;
+            _wizardInitializing = false;
+
+            WizardGoToStep(0);
+            FirstRunOverlay.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            _wizardInitializing = false;
+        }
+    }
+
+    private void WizardGoToStep(int step)
+    {
+        _wizardStep = Math.Clamp(step, 0, 3);
+        WizPage1.Visibility = _wizardStep == 0 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage2.Visibility = _wizardStep == 1 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage3.Visibility = _wizardStep == 2 ? Visibility.Visible : Visibility.Collapsed;
+        WizPage4.Visibility = _wizardStep == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+        var active = new SolidColorBrush(UiColor.FromArgb(255, 0x7E, 0xD3, 0x21));
+        var idle = new SolidColorBrush(UiColor.FromArgb(255, 0x60, 0x60, 0x60));
+        WizDot1.Fill = _wizardStep == 0 ? active : idle;
+        WizDot2.Fill = _wizardStep == 1 ? active : idle;
+        WizDot3.Fill = _wizardStep == 2 ? active : idle;
+        WizDot4.Fill = _wizardStep == 3 ? active : idle;
+
+        WizardBackBtn.Visibility = _wizardStep == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WizardNextBtn.Content = _wizardStep switch
+        {
+            0 => "开始设置",
+            3 => "开始使用",
+            _ => "下一步",
+        };
+
+        if (_wizardStep == 1) WizardRebuildPreview();
+        if (_wizardStep == 2) WizardBuildSwatches();
+    }
+
+    private void WizardBackBtn_Click(object sender, RoutedEventArgs e)
+        => WizardGoToStep(_wizardStep - 1);
+
+    private void WizardNextBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_wizardStep < 3)
+        {
+            WizardGoToStep(_wizardStep + 1);
+            return;
+        }
+
+        // 完成：标记已初始化，收起向导，把向导里的选择同步回主设置 UI
+        ApplicationData.Current.LocalSettings.Values[FirstRunDoneKey] = true;
+        FirstRunOverlay.Visibility = Visibility.Collapsed;
+        LoadAllSettings();
+        ShowStatus("欢迎使用青柠展台！所有设置随时可在设置中修改");
+    }
+
+    // ---------- 第 2 页：基本设置 + 效果预览 ----------
+
+    private void WizardFullScreen_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_wizardInitializing) return;
+        BridgeSetFullScreen(WizardFullScreenSwitch.IsOn);
+    }
+
+    private void WizardZoom_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_wizardInitializing) return;
+        BridgeSetTaskViewZoom(WizardZoomSwitch.IsOn);
+        WizardRebuildPreview();
+    }
+
+    private void WizardColumns_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_wizardInitializing) return;
+        if (WizardColumnsCombo.SelectedItem is ComboBoxItem item
+            && int.TryParse(item.Tag?.ToString(), out var cols) && cols >= 2)
+        {
+            BridgeSetTaskViewColumns(cols);
+        }
+        WizardRebuildPreview();
+    }
+
+    /// <summary>按当前列数/缩放设置重建模拟画面网格（青柠色调卡片）。</summary>
+    private void WizardRebuildPreview()
+    {
+        if (WizardPreviewGrid is null) return;
+        WizardPreviewGrid.Children.Clear();
+        WizardPreviewGrid.RowDefinitions.Clear();
+        WizardPreviewGrid.ColumnDefinitions.Clear();
+
+        int cols = WizardColumnsCombo.SelectedItem is ComboBoxItem item
+                   && int.TryParse(item.Tag?.ToString(), out var c) && c >= 2 ? c : 3;
+        bool zoom = WizardZoomSwitch.IsOn;
+
+        for (int i = 0; i < cols; i++)
+            WizardPreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 2; r++)
+            WizardPreviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var shades = new UiColor[]
+        {
+            UiColor.FromArgb(255, 46, 125, 50),
+            UiColor.FromArgb(255, 104, 159, 56),
+            UiColor.FromArgb(255, 27, 94, 32),
+            UiColor.FromArgb(255, 139, 195, 74),
+        };
+        var textBrush = new SolidColorBrush(UiColor.FromArgb(235, 255, 255, 255));
+
+        int total = cols * 2;
+        for (int i = 0; i < total; i++)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(5),
+                Background = new SolidColorBrush(shades[i % shades.Length]),
+            };
+            var sp = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            sp.Children.Add(new FontIcon
+            {
+                Glyph = "\uE722",
+                FontSize = zoom ? 28 : 22,
+                Foreground = textBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = $"画面 {i + 1}",
+                FontSize = zoom ? 13 : 11,
+                Foreground = textBrush,
+                Margin = new Thickness(0, 6, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            if (zoom)
+            {
+                sp.Children.Add(new FontIcon
+                {
+                    Glyph = "\uE8A3",
+                    FontSize = 12,
+                    Foreground = textBrush,
+                    Margin = new Thickness(0, 4, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                });
+            }
+            card.Child = sp;
+            Grid.SetRow(card, i / cols);
+            Grid.SetColumn(card, i % cols);
+            WizardPreviewGrid.Children.Add(card);
+        }
+    }
+
+    // ---------- 第 3 页：个性化 ----------
+
+    private void WizardThemeMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_wizardInitializing) return;
+        if (WizardThemeModeCombo.SelectedItem is not ComboBoxItem item) return;
+        var mode = item.Tag as string ?? "system";
+        ApplicationData.Current.LocalSettings.Values[ThemeModeKey] = mode;
+        RequestedTheme = mode switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+        DispatcherQueue.TryEnqueue(ApplyTheme);
+    }
+
+    private void WizardBuildSwatches()
+    {
+        WizardThemeColorPanel.Children.Clear();
+        var white = new SolidColorBrush(UiColor.FromArgb(255, 255, 255, 255));
+        var sys = new Button
+        {
+            Tag = "__system__",
+            Style = (Style)FirstRunOverlay.Resources["WizSwatchBtn"],
+            Background = new SolidColorBrush(GetSystemAccentColor()),
+            BorderBrush = white,
+            Content = new FontIcon { Glyph = "\uE7F8", FontSize = 14, Foreground = white },
+        };
+        ToolTipService.SetToolTip(sys, "跟随系统主题色");
+        sys.Click += WizardSwatch_Click;
+        WizardThemeColorPanel.Children.Add(sys);
+
+        foreach (var hex in ThemeColors)
+        {
+            var dot = new Button
+            {
+                Tag = hex,
+                Style = (Style)FirstRunOverlay.Resources["WizSwatchBtn"],
+                Background = new SolidColorBrush(ParseColor(hex)),
+                BorderBrush = new SolidColorBrush(UiColor.FromArgb(0, 0, 0, 0)),
+            };
+            ToolTipService.SetToolTip(dot, "主题色 " + hex);
+            dot.Click += WizardSwatch_Click;
+            WizardThemeColorPanel.Children.Add(dot);
+        }
+        WizardSelectSwatch(ReadAccentChoice());
+    }
+
+    private void WizardSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string hex) return;
+        var isSystem = hex == "__system__";
+        BridgeSetAccent(isSystem ? "__system__" : hex);
+        WizardSelectSwatch(hex);
+    }
+
+    private void WizardSelectSwatch(string tag)
+    {
+        var transparent = new SolidColorBrush(UiColor.FromArgb(0, 0, 0, 0));
+        var white = new SolidColorBrush(UiColor.FromArgb(255, 255, 255, 255));
+        foreach (var b in WizardThemeColorPanel.Children.OfType<Button>())
+            b.BorderBrush = (b.Tag as string) == tag ? white : transparent;
+
+        var color = tag == "__system__" || string.IsNullOrWhiteSpace(tag)
+            ? GetSystemAccentColor()
+            : ParseColor(tag);
+        WizardAccentPreview.Background = new SolidColorBrush(color);
+    }
+
+    private string ReadAccentChoice()
+    {
+        var v = ApplicationData.Current.LocalSettings.Values;
+        return v.TryGetValue(AccentChoiceKey, out var o) && o is string s && s.Length > 0 ? s : "__system__";
+    }
+
+    private void WizardShutterSound_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_wizardInitializing) return;
+        BridgeSetShutterSound(WizardShutterSoundSwitch.IsOn);
+    }
+
+    // ---------- 第 4 页：开发者信息 + 捐赠 ----------
+
+    private async void DonateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { await DonateDialog.ShowAsync(); } catch { }
+    }
+
+    private void WizardOpenSite_Click(object sender, RoutedEventArgs e)
+        => OpenInBrowser("https://lwk-homepage.cc.cd/");
+
+    private void WizardOpenGitHub_Click(object sender, RoutedEventArgs e)
+        => OpenInBrowser("https://github.com/lwk0");
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {

@@ -32,6 +32,8 @@
     <Content Include="Assets\AppIcon.ico" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Shutter.wav" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Shutter.mp3" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\DeveloperAvatar.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\DonateQR.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
