@@ -10,15 +10,15 @@
   IgnorableNamespaces="uap uap10 rescap systemai">
 
   <Identity
-    Name="7B4E9C21-3A56-4F8D-B012-5E6A7C8D9F03"
-    Publisher="CN=lwk, O=lwk, C=CN"
+    Name="LumiWispKumo.15320AC8AD8E5"
+    Publisher="CN=3C24CC53-91F1-4DB5-8196-5A375021179C"
     Version="1.1.0.0" />
 
   <mp:PhoneIdentity PhoneProductId="7B4E9C21-3A56-4F8D-B012-5E6A7C8D9F03" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
   <Properties>
     <DisplayName>青柠展台</DisplayName>
-    <PublisherDisplayName>LumiWisKumo</PublisherDisplayName>
+    <PublisherDisplayName>LumiWispKumo</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
